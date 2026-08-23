@@ -1,0 +1,633 @@
+POC requirement – IT Helpdesk Ticket Intelligence & KB Portal
+
+1. Objective
+
+Build a Proof of Concept (POC) that uses historical IT Helpdesk ticket data to generate useful knowledge and management insights.
+
+The POC will have two use cases:
+
+1. KB Portal – Knowledge Base and Ticket Intelligence
+
+2. Ticket Analytics – Management Dashboard and Resolution Insights
+
+The primary objective is to take tickets that have already gone through the IT support process and have been provisioned/resolved and closed, analyze the closure information, and convert that data into a searchable knowledge base and meaningful metrics.
+
+---
+
+Use Case 1 – IT Helpdesk KB Portal
+
+Business Problem
+
+IT Helpdesk teams receive repetitive tickets for similar issues.
+
+For example:
+
+· Employee unable to access an application
+
+· Password/account-related issues
+
+· VPN problems
+
+· Laptop/software issues
+
+· Access provisioning
+
+· Email problems
+
+· Network connectivity
+
+· Application-specific incidents
+
+Once a ticket is resolved and closed, the resolution information is often available only inside the ticketing system.
+
+The objective is to use the historical closed tickets to create a KB Portal where support teams can quickly search for similar issues and understand how previous tickets were resolved.
+
+Input Data
+
+Use historical closed IT Helpdesk tickets.
+
+Each ticket should ideally contain fields such as:
+
+· Ticket ID
+
+· Ticket creation date
+
+· Ticket closure date
+
+· Ticket category
+
+· Sub-category
+
+· Issue/description
+
+· Request type
+
+· Region
+
+· Country
+
+· Account
+
+· Project
+
+· Department
+
+· Employee
+
+· Priority
+
+· Assignment group
+
+· Assigned engineer
+
+· Provisioning/process information
+
+· Resolution description
+
+· Root cause, if available
+
+· Closure code
+
+· Resolution time
+
+· SLA status
+
+If some fields are unavailable, the POC can proceed with the available fields.
+
+KB Generation
+
+For every closed ticket, extract the useful information and create a KB-style record.
+
+Example:
+
+Ticket: INC0012345
+
+Problem: User unable to access Project X application.
+
+Region: APAC Account: ABC Corp Project: Project X Department: Finance
+
+Root Cause: User account was not provisioned with the required application role.
+
+Resolution: Application access was provisioned through the standard access request process and validated with the user.
+
+Resolution Time: May Differ
+
+Closure Status: Closed
+
+The system should identify similar/repetitive tickets and consolidate them into useful KB articles where possible.
+
+KB Portal Features
+
+The intern should build a simple web-based prototype with:
+
+Search
+
+Users should be able to search using natural language, keywords, or ticket information.
+
+Examples:
+
+· “VPN access issue”
+
+· “Application access provisioning”
+
+· “Finance users unable to access Project X”
+
+· “Password reset”
+
+· “Tickets related to ABC account”
+
+Filters
+
+Allow users to filter KB information by:
+
+· Region
+
+· Account
+
+· Project
+
+· Department
+
+· Category
+
+· Sub-category
+
+· Issue type
+
+· Priority
+
+· Resolution type
+
+KB Article View
+
+Each KB article should show:
+
+· Problem/Issue
+
+· Symptoms
+
+· Possible cause
+
+· Resolution
+
+· Process followed
+
+· Related tickets
+
+· Resolution time
+
+· Frequency of occurrence
+
+· Relevant region/account/project/department
+
+Related Tickets
+
+When a KB article is opened, show the historical tickets that contributed to that knowledge.
+
+For example:
+
+“This issue has occurred 47 times across 3 regions. The most common resolution is application access provisioning.”
+
+---
+
+Use Case 2 – IT Helpdesk Ticket Analytics Dashboard
+
+The second use case is to create a management dashboard from the same closed-ticket data.
+
+The dashboard should answer:
+
+“What types of IT tickets are we receiving, where are they coming from, and how effectively are we resolving them?”
+
+Key Metrics
+
+The dashboard should display:
+
+Overall Metrics
+
+· Total tickets
+
+· Open tickets, if available
+
+· Closed tickets
+
+· Average resolution time
+
+· Median resolution time
+
+· SLA compliance %
+
+· Tickets by priority
+
+· Tickets by category
+
+· Tickets by month/week
+
+Region-wise Analysis
+
+Show:
+
+· Ticket count by region
+
+· Resolution count by region
+
+· Average resolution time by region
+
+· SLA compliance by region
+
+· Top ticket categories by region
+
+Example:
+
+Region Ticket Count Avg Resolution SLA %
+
+APAC 2,450 5.2 hrs 94%
+
+EMEA 1,820 6.1 hrs 91%
+
+Americas 2,100 4.8 hrs 96%
+
+Account-wise Analysis
+
+Show:
+
+· Number of tickets by account
+
+· Resolution time by account
+
+· Top issues for each account
+
+· SLA performance by account
+
+· Repeat issues
+
+Project-wise Analysis
+
+Show:
+
+· Tickets by project
+
+· Most common issues
+
+· Resolution time
+
+· Number of recurring issues
+
+· Top resolutions
+
+Department-wise Analysis
+
+Show ticket volume across departments such as:
+
+· Finance
+
+· HR
+
+· Sales
+
+· Engineering
+
+· Operations
+
+· IT
+
+Metrics:
+
+· Ticket count
+
+· Category distribution
+
+· Average resolution time
+
+· SLA compliance
+
+· Repeat issues
+
+Employee-wise Analysis
+
+For employee-level analysis, the POC can show:
+
+· Number of tickets raised
+
+· Number of tickets resolved
+
+· Most common issue types
+
+· Average resolution time
+
+· Repeat tickets
+
+Note: Employee-level information should be handled carefully and should only be displayed to authorized users. For the POC, anonymized employee IDs can be used instead of names.
+
+---
+
+Resolution Intelligence
+
+An important part of the POC is to analyze the resolution/closure data, not just ticket volume.
+
+The system should identify:
+
+Most Common Resolutions
+
+Example:
+
+· Password reset – 1,250 tickets
+
+· Access provisioning – 980 tickets
+
+· Software installation – 620 tickets
+
+· VPN configuration – 450 tickets
+
+Most Effective Resolution
+
+Identify resolutions associated with:
+
+· Lower resolution time
+
+· Higher first-time resolution
+
+· Higher SLA compliance
+
+· Fewer repeat tickets
+
+Recurring Problems
+
+Identify issues where multiple tickets have similar descriptions.
+
+Example:
+
+“Application access issue” occurred 320 times.
+
+The POC should flag this as a potential candidate for:
+
+· KB article creation
+
+· Process improvement
+
+· Automation
+
+· Root-cause analysis
+
+---
+
+Optional AI Component
+
+If the intern has access to an LLM/AI service, add an AI layer to demonstrate the future potential of the solution.
+
+AI can be used to:
+
+1. Summarize closed tickets.
+
+2. Extract the problem and resolution.
+
+3. Categorize tickets.
+
+4. Identify similar tickets.
+
+5. Generate draft KB articles.
+
+6. Provide natural-language search.
+
+7. Summarize recurring issues.
+
+8. Recommend an existing KB article for a new ticket.
+
+9. Identify potential automation opportunities.
+
+Example:
+
+User query:
+
+“Users from the Finance department are unable to access Project X.”
+
+The system could return:
+
+Recommended KB: Project X Application Access Provisioning Historical Tickets: 37 Most Common Root Cause: Missing application role Recommended Resolution: Provision the required role through the standard access process Average Resolution Time: 3.8 hours SLA Success: 96%
+
+---
+
+Suggested POC Architecture
+
+A simple architecture is sufficient for the internship POC:
+
+Historical Helpdesk Tickets
+
+↓
+
+Data Cleaning & Transformation
+
+↓
+
+Ticket Classification / Resolution Extraction
+
+↓
+
+Database
+
+↓
+
+Analytics Layer + KB/Search Layer
+
+↓
+
+Web Portal / Dashboard
+
+Possible technology stack:
+
+· Python
+
+· Pandas
+
+· SQL database
+
+· Streamlit / React for UI
+
+· Power BI or Plotly for analytics
+
+· Optional LLM/API for AI functionality
+
+The intern does not need to build a production-ready platform. The goal is to demonstrate the concept end-to-end.
+
+---
+
+Expected POC Screens
+
+Screen 1 – Executive Dashboard
+
+Display:
+
+· Total Tickets
+
+· Closed Tickets
+
+· Average Resolution Time
+
+· SLA %
+
+· Region-wise tickets
+
+· Account-wise tickets
+
+· Project-wise tickets
+
+· Department-wise tickets
+
+· Ticket trends
+
+· Top 10 issues
+
+· Top resolutions
+
+Screen 2 – KB Portal
+
+Provide:
+
+· Search box
+
+· Filters
+
+· KB article list
+
+· KB article details
+
+· Related tickets
+
+· Recommended resolutions
+
+Screen 3 – Ticket Detail / Intelligence
+
+For a selected ticket:
+
+· Original ticket description
+
+· Category
+
+· Region
+
+· Account
+
+· Project
+
+· Department
+
+· Root cause
+
+· Resolution
+
+· Closure information
+
+· Similar tickets
+
+· Recommended KB article
+
+Screen 4 – Resolution Analytics
+
+Show:
+
+· Most common resolutions
+
+· Average resolution time by resolution
+
+· Recurring issues
+
+· SLA performance
+
+· Potential KB candidates
+
+· Potential automation candidates
+
+---
+
+Sample Dataset
+
+For the POC, initially use a synthetic dataset if real IT ticket data cannot be shared.
+
+Target:
+
+5,000–20,000 historical closed tickets
+
+Example columns:
+
+Ticket_ID Created_Date Closed_Date Region Country Account
+
+ct Department Employee_ID Category Sub_Category Priority Assignment_Group Issue_Description Root_Cause Resolution Closure_Code Resolution_Time_Hours SLA_Status
+
+---
+
+Expected Intern Deliverables
+
+Phase 1 – Data Preparation
+
+· Understand ticket data
+
+· Clean and normalize data
+
+· Identify missing fields
+
+· Create database/data model
+
+· Prepare sample dataset
+
+Phase 2 – Analytics
+
+· Create ticket metrics
+
+· Create region/account/project/department analysis
+
+· Create resolution metrics
+
+· Identify recurring issues
+
+Phase 3 – KB Portal
+
+· Build searchable KB
+
+· Generate KB records from closed tickets
+
+· Implement filters
+
+· Show related tickets and resolutions
+
+Phase 4 – AI Enhancement
+
+If feasible:
+
+· Semantic search
+
+· Similar-ticket identification
+
+· Automatic KB generation
+
+· Ticket summarization
+
+· Resolution recommendation
+
+Phase 5 – Demonstration
+
+The final demo should show this flow:
+
+Closed Tickets → Data Processing → Insights → KB Generation → Search → Resolution Recommendation
+
+---
+
+Success Criteria
+
+The POC will be considered successful if an IT Helpdesk user can:
+
+1. Search for an IT issue.
+
+2. Find similar historical tickets.
+
+3. See how those tickets were resolved.
+
+4. Identify the relevant KB article.
+
+5. Understand ticket volumes by region/account/project/department.
+
+6. Identify recurring problems.
+
+7. Analyze resolution performance.
+
+8. Identify opportunities for KB creation or automation.
+
+The key outcome is to demonstrate that historical ticket closure data can be converted from raw operational records into reusable knowledge and actionable IT service-management insights.
