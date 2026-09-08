@@ -30,56 +30,37 @@ For knowledge / explanatory questions:
     Query Type Detection
           |
           v
-        MySQL
+    FAISS Similarity Search
           |
-          +------------------+
-          |                  |
-          v                  v
-      Historical          FAISS / KB
-       Evidence             |
-          |                 |
-          +--------+--------+
-                   |
-                   v
-                Ollama
-                   |
-                   v
-             Natural Answer
+          v
+    Relevant KB Articles
+          |
+          v
+    RAG Context
+          |
+          v
+       Ollama
+          |
+          v
+    Natural Language Answer
 
 
-IMPORTANT
----------
+INSTALLATION REQUEST:
 
-MySQL is the source of truth for:
-
-    ANALYTICS
-    SPECIFIC
-    SLA_RATE
-    ERROR_RATE
-    RESOLUTION
-    RECOMMENDATION
-
-Ollama may be used for:
-
-    PREVENTION
-    GENERAL
-
-Prevention and general answers must use only:
-
-    1. Historical MySQL evidence
-    2. Relevant KB evidence
-
-The system must:
-
-    - Preserve exact historical terminology.
-    - Never invent ticket facts.
-    - Never change numerical values.
-    - Never treat SLA breach rate as error rate.
-    - Never add an unwanted database filter.
-    - Never return unrelated KB articles when relevant
-      filtered KB articles are available.
+    User Question
+          |
+          v
+    Query Type Detection
+          |
+          v
+      INSTALLATION
+          |
+          v
+    Installation Fallback
+          |
+          v
+ Technical Support Team
 """
-
 
 # ============================================================
 # IMPORTS
@@ -90,6 +71,7 @@ import sys
 import json
 import re
 import string
+
 import requests
 import mysql.connector
 
@@ -98,30 +80,23 @@ from dotenv import load_dotenv
 
 
 # ============================================================
-# PROJECT PATH
+# PATH CONFIGURATION
 # ============================================================
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 SRC_DIR = PROJECT_ROOT / "src"
 AI_DIR = SRC_DIR / "ai"
-KB_DIR = SRC_DIR / "kb"
 
+KB_DIR = PROJECT_ROOT / "data" / "kb"
 MODELS_DIR = PROJECT_ROOT / "models"
 
 FAISS_DIR = MODELS_DIR / "faiss_index"
 
-EMBEDDING_MODEL_DIR = (
+EMBEDDING_MODEL_PATH = (
     MODELS_DIR
     / "embedding_model"
     / "all-MiniLM-L6-v2"
-)
-
-KB_ARTICLES_PATH = (
-    PROJECT_ROOT
-    / "data"
-    / "kb"
-    / "kb_articles.csv"
 )
 
 FAISS_INDEX_PATH = (
@@ -129,65 +104,61 @@ FAISS_INDEX_PATH = (
     / "kb_faiss.index"
 )
 
-KB_METADATA_PATH = (
+FAISS_METADATA_PATH = (
     FAISS_DIR
     / "kb_metadata.csv"
 )
 
-
-# ============================================================
-# PYTHON PATH
-# ============================================================
-
-if str(PROJECT_ROOT) not in sys.path:
-
-    sys.path.insert(
-        0,
-        str(PROJECT_ROOT)
-    )
+KB_ARTICLES_PATH = (
+    KB_DIR
+    / "kb_articles.csv"
+)
 
 
 # ============================================================
 # ENVIRONMENT
 # ============================================================
 
-ENV_PATH = PROJECT_ROOT / ".env"
-
 load_dotenv(
-    ENV_PATH
+    PROJECT_ROOT / ".env"
 )
 
 
 # ============================================================
-# CONFIGURATION
+# MYSQL CONFIGURATION
 # ============================================================
 
-MYSQL_HOST = os.getenv(
+DB_HOST = os.getenv(
     "DB_HOST",
     "localhost"
 )
 
-MYSQL_PORT = int(
+DB_PORT = int(
     os.getenv(
         "DB_PORT",
         "3306"
     )
 )
 
-MYSQL_USER = os.getenv(
+DB_USER = os.getenv(
     "DB_USER",
     "root"
 )
 
-MYSQL_PASSWORD = os.getenv(
+DB_PASSWORD = os.getenv(
     "DB_PASSWORD",
     ""
 )
 
-MYSQL_DATABASE = os.getenv(
+DB_NAME = os.getenv(
     "DB_NAME",
     "IT_HELPDESK_DB"
 )
+
+
+# ============================================================
+# OLLAMA CONFIGURATION
+# ============================================================
 
 OLLAMA_URL = os.getenv(
     "OLLAMA_URL",
@@ -202,13 +173,13 @@ OLLAMA_MODEL = os.getenv(
 OLLAMA_TIMEOUT = int(
     os.getenv(
         "OLLAMA_TIMEOUT",
-        "240"
+        "120"
     )
 )
 
 
 # ============================================================
-# RESULT LIMITS
+# LIMITS
 # ============================================================
 
 COMMON_ISSUE_LIMIT = 50
@@ -219,12 +190,11 @@ ROOT_CAUSE_LIMIT = 50
 
 KB_TOP_K = 5
 
-# Retrieve more FAISS candidates before applying filters.
 KB_SEARCH_CANDIDATES = 30
 
 
 # ============================================================
-# DATABASE TABLE
+# TABLE
 # ============================================================
 
 TICKETS_TABLE = "tickets"
@@ -235,17 +205,23 @@ TICKETS_TABLE = "tickets"
 # ============================================================
 
 embedding_model = None
+
 faiss_index = None
+
 kb_metadata = None
+
 kb_articles = None
+
+RAG_AVAILABLE = False
+
+OLLAMA_AVAILABLE = False
 
 
 # ============================================================
-# GLOBAL DATABASE VALUES
+# DATABASE VALUES
 # ============================================================
 
 DB_VALUES = {
-
     "Region": [],
     "Account": [],
     "Project": [],
@@ -253,225 +229,142 @@ DB_VALUES = {
     "Category": [],
     "Sub_Category": [],
     "Priority": []
-
 }
 
 
 # ============================================================
-# DATABASE SCHEMA
+# DATABASE COLUMNS
 # ============================================================
 
 DB_COLUMNS = set()
 
 
 # ============================================================
-# DISPLAY
-# ============================================================
-
-print("=" * 70)
-print("IT HELPDESK QUERY AI")
-print("=" * 70)
-
-print()
-print("Project root:")
-print(PROJECT_ROOT)
-
-print()
-print("Embedding model:")
-print(EMBEDDING_MODEL_DIR)
-
-print()
-print("FAISS index:")
-print(FAISS_INDEX_PATH)
-
-print()
-print("KB metadata:")
-print(KB_METADATA_PATH)
-
-print()
-print("KB articles:")
-print(KB_ARTICLES_PATH)
-
-
-# ============================================================
 # TEXT NORMALIZATION
 # ============================================================
 
-def normalize_text(value):
+def normalize_text(text):
 
-    if value is None:
-
+    if text is None:
         return ""
 
-    return str(value).strip()
+    text = str(text)
 
+    text = text.strip()
 
-def normalize_for_matching(value):
-
-    if value is None:
-
-        return ""
-
-    value = str(value)
-
-    value = value.strip()
-
-    value = value.strip(
-        string.punctuation + " "
-    )
-
-    value = re.sub(
+    text = re.sub(
         r"\s+",
         " ",
-        value
+        text
     )
 
-    return value.lower().strip()
+    return text
+
+
+def normalize_for_matching(text):
+
+    text = normalize_text(
+        text
+    )
+
+    text = text.lower()
+
+    text = text.translate(
+        str.maketrans(
+            "",
+            "",
+            string.punctuation
+        )
+    )
+
+    return text
 
 
 def clean_entity_value(value):
 
-    if value is None:
-
-        return ""
-
-    value = str(value).strip()
-
-    value = value.rstrip(
-        string.punctuation + " "
-    )
-
-    value = re.sub(
-        r"\s+",
-        " ",
+    value = normalize_text(
         value
     )
 
-    return value.strip()
+    value = value.strip(
+        ".,;:!?()[]{}\"'"
+    )
 
+    return value
 
-# ============================================================
-# EXACT / SAFE DATABASE VALUE MATCHING
-#
-# IMPORTANT FIX:
-#
-# Old logic:
-#
-#     if normalized_value in question_normalized
-#
-# caused:
-#
-#     IT -> critical
-#
-# because "it" exists inside "critical".
-#
-# New logic uses word boundaries for normal values.
-# ============================================================
 
 def database_value_matches(
     question,
     value
 ):
 
-    question_normalized = normalize_for_matching(
+    q = normalize_for_matching(
         question
     )
 
-    value_normalized = normalize_for_matching(
+    v = normalize_for_matching(
         value
     )
 
-    if not question_normalized or not value_normalized:
-
+    if not q or not v:
         return False
 
-    # --------------------------------------------------------
-    # Multi-word values
-    #
-    # Example:
-    # Project B
-    # P1-Critical
-    # Application Access
-    # --------------------------------------------------------
-
-    if " " in value_normalized:
-
-        pattern = (
-            r"(?<!\w)"
-            + re.escape(value_normalized)
-            + r"(?!\w)"
-        )
-
-        return bool(
-            re.search(
-                pattern,
-                question_normalized
-            )
-        )
-
-    # --------------------------------------------------------
-    # Single-word values
-    #
-    # Example:
-    # IT
-    # APAC
-    # Finance
-    # Network
-    # --------------------------------------------------------
-
     pattern = (
-        r"(?<!\w)"
-        + re.escape(value_normalized)
-        + r"(?!\w)"
+        r"\b"
+        + re.escape(v)
+        + r"\b"
     )
 
-    return bool(
-        re.search(
-            pattern,
-            question_normalized
-        )
-    )
+    return re.search(
+        pattern,
+        q
+    ) is not None
 
 
 # ============================================================
-# CHECK OLLAMA
+# OLLAMA CHECK
 # ============================================================
 
 def check_ollama():
 
-    print()
-    print("Checking Ollama...")
+    global OLLAMA_AVAILABLE
 
     try:
 
         response = requests.get(
-            "http://localhost:11434/api/tags",
+            OLLAMA_URL.replace(
+                "/api/generate",
+                "/api/tags"
+            ),
             timeout=5
         )
 
         if response.status_code == 200:
 
+            OLLAMA_AVAILABLE = True
+
             print(
-                "Ollama: RUNNING"
+                "Ollama available."
             )
 
-            return True
+        else:
 
-    except Exception as error:
+            OLLAMA_AVAILABLE = False
+
+            print(
+                "Ollama unavailable."
+            )
+
+    except Exception as e:
+
+        OLLAMA_AVAILABLE = False
 
         print(
-            "Ollama: NOT AVAILABLE"
+            f"Ollama check failed: {e}"
         )
 
-        print(
-            "Reason:",
-            error
-        )
 
-    return False
-
-
-OLLAMA_AVAILABLE = check_ollama()
+check_ollama()
 
 
 # ============================================================
@@ -484,39 +377,7 @@ def load_rag_system():
     global faiss_index
     global kb_metadata
     global kb_articles
-
-    print()
-    print("-" * 70)
-    print("LOADING KB / RAG")
-    print("-" * 70)
-
-    print(
-        "Embedding model :",
-        "FOUND"
-        if EMBEDDING_MODEL_DIR.exists()
-        else "NOT FOUND"
-    )
-
-    print(
-        "FAISS index     :",
-        "FOUND"
-        if FAISS_INDEX_PATH.exists()
-        else "NOT FOUND"
-    )
-
-    print(
-        "KB metadata     :",
-        "FOUND"
-        if KB_METADATA_PATH.exists()
-        else "NOT FOUND"
-    )
-
-    print(
-        "KB articles     :",
-        "FOUND"
-        if KB_ARTICLES_PATH.exists()
-        else "NOT FOUND"
-    )
+    global RAG_AVAILABLE
 
     try:
 
@@ -525,320 +386,164 @@ def load_rag_system():
         )
 
         import faiss
+
         import pandas as pd
 
-    except Exception as error:
-
-        print()
         print(
-            "RAG package warning:",
-            error
+            "Loading embedding model..."
         )
 
-        return False
-
-    # --------------------------------------------------------
-    # EMBEDDING MODEL
-    # --------------------------------------------------------
-
-    try:
-
-        if EMBEDDING_MODEL_DIR.exists():
-
-            print()
-            print(
-                "Loading embedding model..."
+        embedding_model = SentenceTransformer(
+            str(
+                EMBEDDING_MODEL_PATH
             )
-
-            embedding_model = SentenceTransformer(
-                str(
-                    EMBEDDING_MODEL_DIR
-                )
-            )
-
-            print(
-                "Embedding model loaded."
-            )
-
-            print(
-                "Embedding dimension:",
-                embedding_model.get_embedding_dimension()
-            )
-
-    except Exception as error:
-
-        print(
-            "Embedding model warning:",
-            error
         )
 
-        embedding_model = None
-
-    # --------------------------------------------------------
-    # FAISS
-    # --------------------------------------------------------
-
-    try:
-
-        if FAISS_INDEX_PATH.exists():
-
-            print()
-            print(
-                "Loading FAISS index..."
-            )
-
-            faiss_index = faiss.read_index(
-                str(
-                    FAISS_INDEX_PATH
-                )
-            )
-
-            print(
-                "FAISS vectors:",
-                faiss_index.ntotal
-            )
-
-    except Exception as error:
-
         print(
-            "FAISS warning:",
-            error
+            "Loading FAISS index..."
         )
 
-        faiss_index = None
-
-    # --------------------------------------------------------
-    # METADATA
-    # --------------------------------------------------------
-
-    try:
-
-        if KB_METADATA_PATH.exists():
-
-            kb_metadata = pd.read_csv(
-                KB_METADATA_PATH
+        faiss_index = faiss.read_index(
+            str(
+                FAISS_INDEX_PATH
             )
-
-            print(
-                "KB metadata rows:",
-                len(kb_metadata)
-            )
-
-    except Exception as error:
-
-        print(
-            "KB metadata warning:",
-            error
         )
 
-        kb_metadata = None
-
-    # --------------------------------------------------------
-    # KB ARTICLES
-    # --------------------------------------------------------
-
-    try:
-
-        if KB_ARTICLES_PATH.exists():
-
-            kb_articles = pd.read_csv(
-                KB_ARTICLES_PATH
-            )
-
-            print(
-                "KB article rows:",
-                len(kb_articles)
-            )
-
-    except Exception as error:
-
         print(
-            "KB articles warning:",
-            error
+            "Loading KB metadata..."
         )
 
-        kb_articles = None
-
-    if (
-        embedding_model is not None
-        and faiss_index is not None
-        and kb_metadata is not None
-    ):
-
-        print()
-        print(
-            "KB / RAG system loaded."
+        kb_metadata = pd.read_csv(
+            FAISS_METADATA_PATH
         )
 
-        return True
+        print(
+            "Loading KB articles..."
+        )
 
-    print()
-    print(
-        "KB / RAG system partially loaded."
-    )
+        kb_articles = pd.read_csv(
+            KB_ARTICLES_PATH
+        )
 
-    return False
+        RAG_AVAILABLE = True
+
+        print(
+            f"RAG system loaded. "
+            f"FAISS vectors: {faiss_index.ntotal}"
+        )
+
+        print(
+            f"KB articles: {len(kb_articles)}"
+        )
+
+    except Exception as e:
+
+        RAG_AVAILABLE = False
+
+        print(
+            f"RAG system loading failed: {e}"
+        )
 
 
-RAG_AVAILABLE = load_rag_system()
+load_rag_system()
 
 
 # ============================================================
-# DATABASE CONNECTION
+# MYSQL CONNECTION
 # ============================================================
 
 def get_db_connection():
 
-    print()
-    print("-" * 70)
-    print("CONNECTING TO MYSQL")
-    print("-" * 70)
+    return mysql.connector.connect(
 
-    print(
-        "Host     :",
-        MYSQL_HOST
+        host=DB_HOST,
+
+        port=DB_PORT,
+
+        user=DB_USER,
+
+        password=DB_PASSWORD,
+
+        database=DB_NAME
     )
-
-    print(
-        "Port     :",
-        MYSQL_PORT
-    )
-
-    print(
-        "Database :",
-        MYSQL_DATABASE
-    )
-
-    connection = mysql.connector.connect(
-
-        host=MYSQL_HOST,
-
-        port=MYSQL_PORT,
-
-        user=MYSQL_USER,
-
-        password=MYSQL_PASSWORD,
-
-        database=MYSQL_DATABASE
-
-    )
-
-    print(
-        "MySQL connection successful."
-    )
-
-    return connection
 
 
 # ============================================================
 # LOAD DATABASE SCHEMA
 # ============================================================
 
-def load_database_schema(connection):
+def load_database_schema(
+    connection
+):
 
     global DB_COLUMNS
 
     cursor = connection.cursor()
 
     cursor.execute(
-        f"""
-        SHOW COLUMNS
-        FROM `{TICKETS_TABLE}`
-        """
+        f"SHOW COLUMNS FROM {TICKETS_TABLE}"
     )
 
     rows = cursor.fetchall()
 
-    cursor.close()
-
     DB_COLUMNS = {
-
         row[0]
         for row in rows
-
     }
 
-    print()
-    print(
-        "Detected database columns:",
-        len(DB_COLUMNS)
-    )
+    cursor.close()
+
+    return DB_COLUMNS
+
+
+def has_column(
+    column
+):
+
+    return column in DB_COLUMNS
 
 
 # ============================================================
-# CHECK COLUMN
+# LOAD DATABASE VALUES
 # ============================================================
 
-def has_column(column_name):
-
-    return column_name in DB_COLUMNS
-
-
-# ============================================================
-# LOAD DISTINCT DATABASE VALUES
-# ============================================================
-
-def load_database_values(connection):
-
-    global DB_VALUES
-
-    columns = [
-
-        "Region",
-        "Account",
-        "Project",
-        "Department",
-        "Category",
-        "Sub_Category",
-        "Priority"
-
-    ]
+def load_database_values(
+    connection
+):
 
     cursor = connection.cursor()
 
-    for column in columns:
+    for column in DB_VALUES:
 
-        if not has_column(column):
-
-            DB_VALUES[column] = []
+        if not has_column(
+            column
+        ):
 
             continue
 
         try:
 
-            query = f"""
-                SELECT DISTINCT `{column}`
-                FROM `{TICKETS_TABLE}`
-                WHERE `{column}` IS NOT NULL
-                  AND TRIM(`{column}`) <> ''
-            """
-
             cursor.execute(
-                query
+                f"""
+                SELECT DISTINCT `{column}`
+                FROM {TICKETS_TABLE}
+                WHERE `{column}` IS NOT NULL
+                """
             )
 
-            values = []
+            values = cursor.fetchall()
 
-            for row in cursor.fetchall():
-
-                value = normalize_text(
+            DB_VALUES[column] = [
+                normalize_text(
                     row[0]
                 )
+                for row in values
+                if normalize_text(
+                    row[0]
+                )
+            ]
 
-                if value:
-
-                    values.append(
-                        value
-                    )
-
-            DB_VALUES[column] = values
-
-        except Exception as error:
-
-            print(
-                f"Warning loading {column}:",
-                error
-            )
+        except Exception:
 
             DB_VALUES[column] = []
 
@@ -854,195 +559,119 @@ def find_database_value(
     column
 ):
 
-    candidates = DB_VALUES.get(
+    values = DB_VALUES.get(
         column,
         []
     )
 
-    matches = []
-
-    for value in candidates:
+    for value in values:
 
         if database_value_matches(
             question,
             value
         ):
 
-            matches.append(
-                value
-            )
+            return value
 
-    if not matches:
-
-        return None
-
-    # Prefer the longest matching value.
-    matches.sort(
-        key=lambda x: len(
-            normalize_for_matching(x)
-        ),
-        reverse=True
-    )
-
-    return matches[0]
+    return None
 
 
 # ============================================================
 # FILTER DETECTION
 # ============================================================
 
-def detect_filters(question):
+def detect_filters(
+    question
+):
 
     filters = {}
 
-    # --------------------------------------------------------
-    # ACCOUNT
-    # --------------------------------------------------------
-
-    account = find_database_value(
-        question,
-        "Account"
-    )
-
-    if account:
-
-        filters["Account"] = account
-
-    # --------------------------------------------------------
-    # PROJECT
-    # --------------------------------------------------------
-
-    project = find_database_value(
-        question,
-        "Project"
-    )
-
-    if project:
-
-        filters["Project"] = project
-
-    # --------------------------------------------------------
-    # REGION
-    # --------------------------------------------------------
-
-    region = find_database_value(
-        question,
-        "Region"
-    )
-
-    if region:
-
-        filters["Region"] = region
-
-    # --------------------------------------------------------
-    # DEPARTMENT
-    # --------------------------------------------------------
-
-    department = find_database_value(
-        question,
-        "Department"
-    )
-
-    if department:
-
-        filters["Department"] = department
-
-    # --------------------------------------------------------
-    # CATEGORY
-    # --------------------------------------------------------
-
-    category = find_database_value(
-        question,
-        "Category"
-    )
-
-    if category:
-
-        filters["Category"] = category
-
-    # --------------------------------------------------------
-    # SUB-CATEGORY
-    # --------------------------------------------------------
-
-    sub_category = find_database_value(
-        question,
-        "Sub_Category"
-    )
-
-    if sub_category:
-
-        filters["Sub_Category"] = sub_category
-
-    # --------------------------------------------------------
-    # PRIORITY
-    # --------------------------------------------------------
-
-    priority = find_database_value(
-        question,
+    for column in [
+        "Account",
+        "Project",
+        "Region",
+        "Department",
+        "Category",
+        "Sub_Category",
         "Priority"
+    ]:
+
+        value = find_database_value(
+            question,
+            column
+        )
+
+        if value:
+
+            filters[column] = value
+
+    # --------------------------------------------------------
+    # REGION ALIASES
+    # --------------------------------------------------------
+
+    q = normalize_for_matching(
+        question
     )
 
-    if priority:
+    region_aliases = {
 
-        filters["Priority"] = priority
+        "apac": "APAC",
 
-    # --------------------------------------------------------
-    # REGION ALIAS
-    # --------------------------------------------------------
+        "asia pacific": "APAC",
+
+        "emea": "EMEA",
+
+        "europe middle east africa": "EMEA",
+
+        "americas": "Americas",
+
+        "america": "Americas"
+
+    }
 
     if "Region" not in filters:
 
-        region_map = {
-
-            "apac": "APAC",
-            "emea": "EMEA",
-            "americas": "Americas",
-            "america": "Americas"
-
-        }
-
-        q = normalize_for_matching(
-            question
-        )
-
-        for keyword, value in region_map.items():
+        for alias, region in region_aliases.items():
 
             if re.search(
-                rf"(?<!\w){re.escape(keyword)}(?!\w)",
+                r"\b"
+                + re.escape(alias)
+                + r"\b",
                 q
             ):
 
-                filters["Region"] = value
+                filters["Region"] = region
 
                 break
 
     # --------------------------------------------------------
-    # PRIORITY ALIAS
+    # PRIORITY ALIASES
     # --------------------------------------------------------
+
+    priority_aliases = {
+
+        "critical": "P1-Critical",
+
+        "high": "P2-High",
+
+        "medium": "P3-Medium",
+
+        "low": "P4-Low"
+
+    }
 
     if "Priority" not in filters:
 
-        q = normalize_for_matching(
-            question
-        )
-
-        priority_map = {
-
-            "critical": "P1-Critical",
-            "high": "P2-High",
-            "medium": "P3-Medium",
-            "low": "P4-Low"
-
-        }
-
-        for keyword, value in priority_map.items():
+        for alias, priority in priority_aliases.items():
 
             if re.search(
-                rf"(?<!\w){re.escape(keyword)}(?!\w)",
+                r"\b"
+                + re.escape(alias)
+                + r"\b",
                 q
             ):
 
-                filters["Priority"] = value
+                filters["Priority"] = priority
 
                 break
 
@@ -1053,33 +682,47 @@ def detect_filters(question):
 # QUERY TYPE DETECTION
 # ============================================================
 
-def detect_query_type(question):
+def detect_query_type(
+    question
+):
 
     q = normalize_for_matching(
         question
     )
 
-    # --------------------------------------------------------
+    # ========================================================
     # PREVENTION
-    # --------------------------------------------------------
+    # ========================================================
 
     prevention_phrases = [
 
-        "how can we prevent",
-        "how can i prevent",
-        "how do we prevent",
-        "how do i prevent",
         "how to prevent",
-        "prevent this issue",
-        "prevent the issue",
-        "prevent issues",
+
+        "prevent this",
+
+        "prevent these issues",
+
         "avoid this issue",
-        "avoid the issue",
-        "reduce recurring",
+
+        "avoid these issues",
+
+        "how can we prevent",
+
+        "how can we avoid",
+
+        "prevention",
+
+        "prevent future",
+
         "reduce recurrence",
+
         "stop this from happening",
-        "stop this issue",
-        "prevent future"
+
+        "avoid recurring",
+
+        "reduce recurring",
+
+        "what can we do to prevent"
 
     ]
 
@@ -1090,24 +733,78 @@ def detect_query_type(question):
 
         return "PREVENTION"
 
-    # --------------------------------------------------------
+
+    # ========================================================
+    # INSTALLATION / SOFTWARE REQUEST
+    # ========================================================
+
+    installation_phrases = [
+
+        "install",
+
+        "installation",
+
+        "install application",
+
+        "install software",
+
+        "software installation",
+
+        "application installation",
+
+        "download and install",
+
+        "need to install",
+
+        "need installation",
+
+        "help installing",
+
+        "help me install",
+
+        "how to install",
+
+        "can you install",
+
+        "please install",
+
+        "application download",
+
+        "software download"
+
+    ]
+
+    if any(
+        phrase in q
+        for phrase in installation_phrases
+    ):
+
+        return "INSTALLATION"
+
+
+    # ========================================================
     # RECOMMENDATION
-    # --------------------------------------------------------
+    # ========================================================
 
     recommendation_phrases = [
 
         "recommend",
+
         "recommendation",
-        "recommended",
-        "what should i do",
+
+        "what do you recommend",
+
+        "best solution",
+
+        "best approach",
+
         "what should we do",
-        "how should i resolve",
-        "how should we resolve",
-        "how can i resolve",
-        "how can we resolve",
-        "what is the recommended resolution",
-        "best way to resolve",
-        "what action should we take"
+
+        "suggest",
+
+        "suggestion",
+
+        "what is the best"
 
     ]
 
@@ -1118,30 +815,32 @@ def detect_query_type(question):
 
         return "RECOMMENDATION"
 
-    # --------------------------------------------------------
+
+    # ========================================================
     # RESOLUTION
-    # --------------------------------------------------------
+    # ========================================================
 
     resolution_phrases = [
 
-        "historical resolution",
-        "historical resolutions",
-        "what resolution",
-        "what resolutions",
-        "resolution used",
-        "resolutions used",
+        "how was this resolved",
+
         "how was it resolved",
-        "how were they resolved",
-        "how was the issue resolved",
-        "how were the issues resolved",
-        "how did we resolve",
-        "how did we fix",
-        "fix used",
-        "solution used",
-        "solutions used",
-        "past resolution",
-        "previous resolution",
-        "how were network issues resolved"
+
+        "resolution",
+
+        "resolved",
+
+        "how to resolve",
+
+        "how can i resolve",
+
+        "fix this",
+
+        "fix the issue",
+
+        "solution",
+
+        "how do i fix"
 
     ]
 
@@ -1152,17 +851,24 @@ def detect_query_type(question):
 
         return "RESOLUTION"
 
-    # --------------------------------------------------------
+
+    # ========================================================
     # ERROR RATE
-    # --------------------------------------------------------
+    # ========================================================
 
     error_rate_phrases = [
 
         "error rate",
+
         "error percentage",
+
+        "percentage of errors",
+
+        "errors percentage",
+
         "failure rate",
-        "failure percentage",
-        "incident failure rate"
+
+        "failure percentage"
 
     ]
 
@@ -1173,20 +879,26 @@ def detect_query_type(question):
 
         return "ERROR_RATE"
 
-    # --------------------------------------------------------
+
+    # ========================================================
     # SLA RATE
-    # --------------------------------------------------------
+    # ========================================================
 
     sla_rate_phrases = [
 
-        "sla breach",
-        "sla breach rate",
-        "sla compliance",
-        "sla compliance rate",
-        "compliance rate",
-        "breach rate",
+        "sla rate",
+
         "sla percentage",
-        "sla %"
+
+        "sla compliance",
+
+        "sla compliance rate",
+
+        "sla performance",
+
+        "percentage within sla",
+
+        "percentage met sla"
 
     ]
 
@@ -1197,26 +909,34 @@ def detect_query_type(question):
 
         return "SLA_RATE"
 
-    # --------------------------------------------------------
-    # SPECIFIC / COMMON ISSUES
-    # --------------------------------------------------------
+
+    # ========================================================
+    # SPECIFIC
+    # ========================================================
 
     specific_phrases = [
 
-        "common issues",
-        "common issue",
-        "recurring issues",
-        "recurring issue",
-        "most common",
-        "most frequent",
-        "frequent issues",
-        "frequent issue",
-        "top issues",
-        "top issue",
-        "top problems",
-        "common problems",
-        "recurring problems",
-        "frequency of issues"
+        "how many tickets",
+
+        "number of tickets",
+
+        "ticket count",
+
+        "count of tickets",
+
+        "how many",
+
+        "total tickets",
+
+        "which department",
+
+        "which region",
+
+        "which account",
+
+        "which project",
+
+        "which category"
 
     ]
 
@@ -1227,25 +947,66 @@ def detect_query_type(question):
 
         return "SPECIFIC"
 
-    # --------------------------------------------------------
+
+    # ========================================================
     # ANALYTICS
-    # --------------------------------------------------------
+    # ========================================================
 
     analytics_phrases = [
 
-        "how many",
-        "number of",
-        "total tickets",
-        "ticket count",
-        "count of tickets",
-        "average",
-        "avg",
-        "mean",
-        "median",
-        "total",
-        "how much time",
-        "resolution time",
-        "tickets do we have"
+        "average resolution",
+
+        "average resolution time",
+
+        "median resolution",
+
+        "median resolution time",
+
+        "trend",
+
+        "trends",
+
+        "analysis",
+
+        "analytics",
+
+        "distribution",
+
+        "breakdown",
+
+        "top issues",
+
+        "most common",
+
+        "common issues",
+
+        "root cause",
+
+        "root causes",
+
+        "performance",
+
+        # ----------------------------------------------------
+        # ADDED FOR HIGHEST / TOP CATEGORY COMPARISONS
+        # ----------------------------------------------------
+
+        "highest",
+
+        "highest ticket",
+
+        "highest tickets",
+
+        "highest ticket count",
+
+        "most tickets",
+
+        "maximum tickets",
+
+        "largest ticket count",
+
+        "top category",
+
+        "highest category"
 
     ]
 
@@ -1256,82 +1017,66 @@ def detect_query_type(question):
 
         return "ANALYTICS"
 
+
+    # ========================================================
+    # GENERAL
+    # ========================================================
+
     return "GENERAL"
 
 
 # ============================================================
-# SQL CONDITION
+# SQL CONDITION HELPER
 # ============================================================
 
 def add_condition(
-    where_clause,
-    condition
+    conditions,
+    params,
+    column,
+    value
 ):
 
-    if not where_clause:
+    conditions.append(
+        f"`{column}` = %s"
+    )
+
+    params.append(
+        value
+    )
+
+
+def build_where_clause(
+    filters
+):
+
+    conditions = []
+
+    params = []
+
+    for column, value in filters.items():
+
+        if has_column(
+            column
+        ):
+
+            add_condition(
+                conditions,
+                params,
+                column,
+                value
+            )
+
+    if conditions:
 
         return (
             "WHERE "
-            + condition
+            + " AND ".join(
+                conditions
+            ),
+            params
         )
 
-    return (
-        where_clause
-        + " AND "
-        + condition
-    )
-
-
-# ============================================================
-# BUILD WHERE CLAUSE
-# ============================================================
-
-def build_where_clause(filters):
-
-    where_clause = ""
-
-    values = []
-
-    allowed_columns = {
-
-        "Region": "Region",
-        "Account": "Account",
-        "Project": "Project",
-        "Department": "Department",
-        "Category": "Category",
-        "Sub_Category": "Sub_Category",
-        "Priority": "Priority"
-
-    }
-
-    for key, value in filters.items():
-
-        if key not in allowed_columns:
-
-            continue
-
-        column = allowed_columns[key]
-
-        if not has_column(column):
-
-            continue
-
-        where_clause = add_condition(
-
-            where_clause,
-
-            f"`{column}` = %s"
-
-        )
-
-        values.append(
-            value
-        )
-
-    return (
-        where_clause,
-        values
-    )
+    return "", []
 
 
 # ============================================================
@@ -1340,49 +1085,37 @@ def build_where_clause(filters):
 
 def get_overall_analytics(
     connection,
-    where_clause,
-    values
+    filters
 ):
 
+    where_clause, params = build_where_clause(
+        filters
+    )
+
+    cursor = connection.cursor(
+        dictionary=True
+    )
+
     query = f"""
-
         SELECT
+            COUNT(*) AS total_tickets,
 
-            COUNT(*) AS Total_Tickets,
+            AVG(Resolution_Time_Hours)
+                AS avg_resolution_time,
+
+            MIN(Resolution_Time_Hours)
+                AS min_resolution_time,
+
+            MAX(Resolution_Time_Hours)
+                AS max_resolution_time,
 
             SUM(
                 CASE
-                    WHEN Closed_Date IS NOT NULL
+                    WHEN SLA_Status = 'Met'
                     THEN 1
                     ELSE 0
                 END
-            ) AS Closed_Tickets,
-
-            SUM(
-                CASE
-                    WHEN Closed_Date IS NULL
-                    THEN 1
-                    ELSE 0
-                END
-            ) AS Open_Tickets,
-
-            ROUND(
-                AVG(
-                    Resolution_Time_Hours
-                ),
-                2
-            ) AS Average_Resolution_Hours,
-
-            ROUND(
-                AVG(
-                    CASE
-                        WHEN SLA_Status = 'Met'
-                        THEN 1
-                        ELSE 0
-                    END
-                ) * 100,
-                2
-            ) AS SLA_Compliance_Percentage,
+            ) AS sla_met,
 
             SUM(
                 CASE
@@ -1390,21 +1123,16 @@ def get_overall_analytics(
                     THEN 1
                     ELSE 0
                 END
-            ) AS SLA_Breached_Tickets
+            ) AS sla_breached
 
-        FROM `{TICKETS_TABLE}`
+        FROM {TICKETS_TABLE}
 
         {where_clause}
-
     """
-
-    cursor = connection.cursor(
-        dictionary=True
-    )
 
     cursor.execute(
         query,
-        values
+        params
     )
 
     result = cursor.fetchone()
@@ -1415,78 +1143,52 @@ def get_overall_analytics(
 
 
 # ============================================================
-# COMMON / RECURRING ISSUES
+# COMMON ISSUES
 # ============================================================
 
 def get_common_issues(
     connection,
-    where_clause,
-    values,
-    limit=COMMON_ISSUE_LIMIT
+    filters
 ):
 
-    query = f"""
-
-        SELECT
-
-            Category,
-
-            Sub_Category,
-
-            Issue_Type,
-
-            COUNT(*) AS Ticket_Count,
-
-            ROUND(
-                AVG(
-                    Resolution_Time_Hours
-                ),
-                2
-            ) AS Avg_Resolution_Hours,
-
-            ROUND(
-                AVG(
-                    CASE
-                        WHEN SLA_Status = 'Met'
-                        THEN 1
-                        ELSE 0
-                    END
-                ) * 100,
-                2
-            ) AS SLA_Compliance_Percentage
-
-        FROM `{TICKETS_TABLE}`
-
-        {where_clause}
-
-        GROUP BY
-
-            Category,
-            Sub_Category,
-            Issue_Type
-
-        ORDER BY
-
-            Ticket_Count DESC
-
-        LIMIT %s
-
-    """
+    where_clause, params = build_where_clause(
+        filters
+    )
 
     cursor = connection.cursor(
         dictionary=True
     )
 
-    cursor.execute(
-        query,
-        values + [limit]
+    query = f"""
+        SELECT
+            Category,
+            COUNT(*) AS ticket_count
+
+        FROM {TICKETS_TABLE}
+
+        {where_clause}
+
+        GROUP BY Category
+
+        ORDER BY ticket_count DESC
+
+        LIMIT %s
+    """
+
+    params.append(
+        COMMON_ISSUE_LIMIT
     )
 
-    results = cursor.fetchall()
+    cursor.execute(
+        query,
+        params
+    )
+
+    result = cursor.fetchall()
 
     cursor.close()
 
-    return results
+    return result
 
 
 # ============================================================
@@ -1495,184 +1197,96 @@ def get_common_issues(
 
 def get_root_cause_analysis(
     connection,
-    where_clause,
-    values,
-    limit=ROOT_CAUSE_LIMIT
+    filters
 ):
 
-    if not has_column("Root_Cause"):
-
-        return []
-
-    root_where = where_clause
-
-    root_where = add_condition(
-        root_where,
-        "Root_Cause IS NOT NULL"
+    where_clause, params = build_where_clause(
+        filters
     )
-
-    root_where = add_condition(
-        root_where,
-        "TRIM(Root_Cause) <> ''"
-    )
-
-    query = f"""
-
-        SELECT
-
-            Root_Cause,
-
-            COUNT(*) AS Ticket_Count,
-
-            ROUND(
-                AVG(
-                    Resolution_Time_Hours
-                ),
-                2
-            ) AS Avg_Resolution_Hours,
-
-            ROUND(
-                AVG(
-                    CASE
-                        WHEN SLA_Status = 'Met'
-                        THEN 1
-                        ELSE 0
-                    END
-                ) * 100,
-                2
-            ) AS SLA_Compliance_Percentage
-
-        FROM `{TICKETS_TABLE}`
-
-        {root_where}
-
-        GROUP BY
-
-            Root_Cause
-
-        ORDER BY
-
-            Ticket_Count DESC
-
-        LIMIT %s
-
-    """
 
     cursor = connection.cursor(
         dictionary=True
     )
 
-    cursor.execute(
-        query,
-        values + [limit]
+    query = f"""
+        SELECT
+            Root_Cause,
+            COUNT(*) AS ticket_count
+
+        FROM {TICKETS_TABLE}
+
+        {where_clause}
+
+        GROUP BY Root_Cause
+
+        ORDER BY ticket_count DESC
+
+        LIMIT %s
+    """
+
+    params.append(
+        ROOT_CAUSE_LIMIT
     )
 
-    results = cursor.fetchall()
+    cursor.execute(
+        query,
+        params
+    )
+
+    result = cursor.fetchall()
 
     cursor.close()
 
-    return results
+    return result
 
 
 # ============================================================
-# HISTORICAL RESOLUTION ANALYSIS
+# RESOLUTION ANALYSIS
 # ============================================================
 
 def get_resolution_analysis(
     connection,
-    where_clause,
-    values,
-    limit=RESOLUTION_LIMIT
+    filters
 ):
 
-    if (
-        not has_column("Resolution_Description")
-        or not has_column("Resolution_Type")
-    ):
-
-        return []
-
-    resolution_where = where_clause
-
-    resolution_where = add_condition(
-        resolution_where,
-        "Resolution_Description IS NOT NULL"
+    where_clause, params = build_where_clause(
+        filters
     )
-
-    resolution_where = add_condition(
-        resolution_where,
-        "TRIM(Resolution_Description) <> ''"
-    )
-
-    resolution_where = add_condition(
-        resolution_where,
-        "Resolution_Type IS NOT NULL"
-    )
-
-    resolution_where = add_condition(
-        resolution_where,
-        "TRIM(Resolution_Type) <> ''"
-    )
-
-    query = f"""
-
-        SELECT
-
-            Resolution_Type,
-
-            Resolution_Description,
-
-            COUNT(*) AS Ticket_Count,
-
-            ROUND(
-                AVG(
-                    Resolution_Time_Hours
-                ),
-                2
-            ) AS Avg_Resolution_Hours,
-
-            ROUND(
-                AVG(
-                    CASE
-                        WHEN SLA_Status = 'Met'
-                        THEN 1
-                        ELSE 0
-                    END
-                ) * 100,
-                2
-            ) AS SLA_Compliance_Percentage
-
-        FROM `{TICKETS_TABLE}`
-
-        {resolution_where}
-
-        GROUP BY
-
-            Resolution_Type,
-            Resolution_Description
-
-        ORDER BY
-
-            Ticket_Count DESC
-
-        LIMIT %s
-
-    """
 
     cursor = connection.cursor(
         dictionary=True
     )
 
-    cursor.execute(
-        query,
-        values + [limit]
+    query = f"""
+        SELECT
+            Resolution_Type,
+            COUNT(*) AS ticket_count
+
+        FROM {TICKETS_TABLE}
+
+        {where_clause}
+
+        GROUP BY Resolution_Type
+
+        ORDER BY ticket_count DESC
+
+        LIMIT %s
+    """
+
+    params.append(
+        RESOLUTION_LIMIT
     )
 
-    results = cursor.fetchall()
+    cursor.execute(
+        query,
+        params
+    )
+
+    result = cursor.fetchall()
 
     cursor.close()
 
-    return results
+    return result
 
 
 # ============================================================
@@ -1681,15 +1295,21 @@ def get_resolution_analysis(
 
 def get_sla_rate_analysis(
     connection,
-    where_clause,
-    values
+    filters
 ):
 
-    query = f"""
+    where_clause, params = build_where_clause(
+        filters
+    )
 
+    cursor = connection.cursor(
+        dictionary=True
+    )
+
+    query = f"""
         SELECT
 
-            COUNT(*) AS Total_Tickets,
+            COUNT(*) AS total_tickets,
 
             SUM(
                 CASE
@@ -1697,7 +1317,7 @@ def get_sla_rate_analysis(
                     THEN 1
                     ELSE 0
                 END
-            ) AS SLA_Met_Tickets,
+            ) AS sla_met,
 
             SUM(
                 CASE
@@ -1705,63 +1325,16 @@ def get_sla_rate_analysis(
                     THEN 1
                     ELSE 0
                 END
-            ) AS SLA_Breached_Tickets,
+            ) AS sla_breached
 
-            ROUND(
-
-                (
-                    SUM(
-                        CASE
-                            WHEN SLA_Status = 'Breached'
-                            THEN 1
-                            ELSE 0
-                        END
-                    )
-                    /
-                    NULLIF(
-                        COUNT(*),
-                        0
-                    )
-                ) * 100,
-
-                2
-
-            ) AS SLA_Breach_Rate,
-
-            ROUND(
-
-                (
-                    SUM(
-                        CASE
-                            WHEN SLA_Status = 'Met'
-                            THEN 1
-                            ELSE 0
-                        END
-                    )
-                    /
-                    NULLIF(
-                        COUNT(*),
-                        0
-                    )
-                ) * 100,
-
-                2
-
-            ) AS SLA_Compliance_Rate
-
-        FROM `{TICKETS_TABLE}`
+        FROM {TICKETS_TABLE}
 
         {where_clause}
-
     """
-
-    cursor = connection.cursor(
-        dictionary=True
-    )
 
     cursor.execute(
         query,
-        values
+        params
     )
 
     result = cursor.fetchone()
@@ -1777,301 +1350,936 @@ def get_sla_rate_analysis(
 
 def get_error_rate_analysis(
     connection,
-    where_clause,
-    values
+    filters
 ):
 
-    error_columns = [
-
-        "Error_Status",
-        "Error_Flag",
-        "Failure_Status",
-        "Failure_Flag",
-        "Incident_Status"
-
-    ]
-
-    detected_column = None
-
-    for column in error_columns:
-
-        if has_column(column):
-
-            detected_column = column
-
-            break
-
-    if detected_column is None:
-
-        return {
-
-            "Available": False,
-
-            "Reason":
-                "No explicit error or failure indicator "
-                "exists in the ticket dataset."
-
-        }
-
-    query = f"""
-
-        SELECT
-
-            COUNT(*) AS Total_Tickets,
-
-            SUM(
-                CASE
-                    WHEN LOWER(
-                        TRIM(`{detected_column}`)
-                    )
-                    IN (
-                        'error',
-                        'failed',
-                        'failure',
-                        'yes',
-                        'true',
-                        '1'
-                    )
-                    THEN 1
-                    ELSE 0
-                END
-            ) AS Error_Tickets
-
-        FROM `{TICKETS_TABLE}`
-
-        {where_clause}
-
-    """
+    where_clause, params = build_where_clause(
+        filters
+    )
 
     cursor = connection.cursor(
         dictionary=True
     )
 
+    query = f"""
+        SELECT
+
+            COUNT(*) AS total_tickets,
+
+            SUM(
+                CASE
+                    WHEN Closure_Code = 'Error'
+                    THEN 1
+                    ELSE 0
+                END
+            ) AS errors
+
+        FROM {TICKETS_TABLE}
+
+        {where_clause}
+    """
+
     cursor.execute(
         query,
-        values
+        params
     )
 
     result = cursor.fetchone()
 
     cursor.close()
 
-    total = result.get(
-        "Total_Tickets",
-        0
-    )
-
-    error_tickets = result.get(
-        "Error_Tickets",
-        0
-    )
-
-    if total:
-
-        error_rate = round(
-            (
-                error_tickets
-                / total
-            ) * 100,
-            2
-        )
-
-    else:
-
-        error_rate = 0
-
-    return {
-
-        "Available": True,
-
-        "Error_Column":
-            detected_column,
-
-        "Total_Tickets":
-            total,
-
-        "Error_Tickets":
-            error_tickets,
-
-        "Error_Rate":
-            error_rate
-
-    }
+    return result
 
 
 # ============================================================
-# RUN MYSQL ANALYTICS
+# ANALYTICS ROUTER
 # ============================================================
 
 def run_analytics(
     connection,
+    query_type,
     filters
 ):
 
-    where_clause, values = (
-        build_where_clause(
-            filters
+    result = {}
+
+    if query_type in [
+        "SPECIFIC",
+        "ANALYTICS"
+    ]:
+
+        result["overall"] = (
+            get_overall_analytics(
+                connection,
+                filters
+            )
         )
-    )
 
-    overall = get_overall_analytics(
-        connection,
-        where_clause,
-        values
-    )
+        result["common_issues"] = (
+            get_common_issues(
+                connection,
+                filters
+            )
+        )
 
-    common_issues = get_common_issues(
-        connection,
-        where_clause,
-        values
-    )
+        result["root_causes"] = (
+            get_root_cause_analysis(
+                connection,
+                filters
+            )
+        )
 
-    root_causes = get_root_cause_analysis(
-        connection,
-        where_clause,
-        values
-    )
+        result["resolutions"] = (
+            get_resolution_analysis(
+                connection,
+                filters
+            )
+        )
 
-    resolutions = get_resolution_analysis(
-        connection,
-        where_clause,
-        values
-    )
+    elif query_type == "SLA_RATE":
 
-    sla_rates = get_sla_rate_analysis(
-        connection,
-        where_clause,
-        values
-    )
+        result["sla"] = (
+            get_sla_rate_analysis(
+                connection,
+                filters
+            )
+        )
 
-    error_rates = get_error_rate_analysis(
-        connection,
-        where_clause,
-        values
-    )
+    elif query_type == "ERROR_RATE":
 
-    return {
+        result["errors"] = (
+            get_error_rate_analysis(
+                connection,
+                filters
+            )
+        )
 
-        "overall":
-            overall,
+    elif query_type == "RESOLUTION":
 
-        "common_issues":
-            common_issues,
+        result["resolutions"] = (
+            get_resolution_analysis(
+                connection,
+                filters
+            )
+        )
 
-        "root_causes":
-            root_causes,
-
-        "resolutions":
-            resolutions,
-
-        "sla_rates":
-            sla_rates,
-
-        "error_rates":
-            error_rates
-
-    }
+    return result
 
 
 # ============================================================
-# KB FILTER MATCHING
+# FALLBACK - COMMON ISSUES
+# ============================================================
+
+def generate_common_issues_fallback(
+    data,
+    filters
+):
+
+    lines = []
+
+    lines.append(
+        "Common IT Helpdesk Issues"
+    )
+
+    lines.append(
+        "=" * 70
+    )
+
+    if filters:
+
+        lines.append(
+            "Filters:"
+        )
+
+        for key, value in filters.items():
+
+            lines.append(
+                f"- {key}: {value}"
+            )
+
+        lines.append("")
+
+    issues = data.get(
+        "common_issues",
+        []
+    )
+
+    if not issues:
+
+        lines.append(
+            "No matching ticket data was found."
+        )
+
+        return "\n".join(
+            lines
+        )
+
+    lines.append(
+        "Top Issues:"
+    )
+
+    for index, row in enumerate(
+        issues,
+        start=1
+    ):
+
+        lines.append(
+            f"{index}. "
+            f"{row.get('Category')}: "
+            f"{row.get('ticket_count')} tickets"
+        )
+
+    return "\n".join(
+        lines
+    )
+
+
+# ============================================================
+# FALLBACK - ANALYTICS
+# ============================================================
+
+def generate_analytics_fallback(
+    data,
+    filters
+):
+
+    lines = []
+
+    lines.append(
+        "IT Helpdesk Analytics"
+    )
+
+    lines.append(
+        "=" * 70
+    )
+
+    if filters:
+
+        lines.append(
+            "Filters:"
+        )
+
+        for key, value in filters.items():
+
+            lines.append(
+                f"- {key}: {value}"
+            )
+
+        lines.append("")
+
+    overall = data.get(
+        "overall"
+    )
+
+    if overall:
+
+        lines.append(
+            f"Total Tickets: "
+            f"{overall.get('total_tickets', 0)}"
+        )
+
+        avg = overall.get(
+            "avg_resolution_time"
+        )
+
+        if avg is not None:
+
+            lines.append(
+                f"Average Resolution Time: "
+                f"{float(avg):.2f} hours"
+            )
+
+        lines.append(
+            ""
+        )
+
+    issues = data.get(
+        "common_issues",
+        []
+    )
+
+    if issues:
+
+        lines.append(
+            "Top Categories:"
+        )
+
+        for row in issues[:10]:
+
+            lines.append(
+                f"- {row.get('Category')}: "
+                f"{row.get('ticket_count')} tickets"
+            )
+
+        lines.append("")
+
+    root_causes = data.get(
+        "root_causes",
+        []
+    )
+
+    if root_causes:
+
+        lines.append(
+            "Top Root Causes:"
+        )
+
+        for row in root_causes[:10]:
+
+            lines.append(
+                f"- {row.get('Root_Cause')}: "
+                f"{row.get('ticket_count')} tickets"
+            )
+
+        lines.append("")
+
+    resolutions = data.get(
+        "resolutions",
+        []
+    )
+
+    if resolutions:
+
+        lines.append(
+            "Resolution Types:"
+        )
+
+        for row in resolutions[:10]:
+
+            lines.append(
+                f"- {row.get('Resolution_Type')}: "
+                f"{row.get('ticket_count')} tickets"
+            )
+
+    return "\n".join(
+        lines
+    )
+
+
+# ============================================================
+# FALLBACK - SLA RATE
+# ============================================================
+
+def generate_sla_rate_fallback(
+    data,
+    filters
+):
+
+    lines = []
+
+    lines.append(
+        "SLA Compliance Analysis"
+    )
+
+    lines.append(
+        "=" * 70
+    )
+
+    sla = data.get(
+        "sla"
+    )
+
+    if not sla:
+
+        lines.append(
+            "No matching ticket data was found."
+        )
+
+        return "\n".join(
+            lines
+        )
+
+    total = sla.get(
+        "total_tickets",
+        0
+    ) or 0
+
+    met = sla.get(
+        "sla_met",
+        0
+    ) or 0
+
+    breached = sla.get(
+        "sla_breached",
+        0
+    ) or 0
+
+    if total > 0:
+
+        rate = (
+            met / total
+        ) * 100
+
+    else:
+
+        rate = 0
+
+    lines.append(
+        f"Total Tickets: {total}"
+    )
+
+    lines.append(
+        f"SLA Met: {met}"
+    )
+
+    lines.append(
+        f"SLA Breached: {breached}"
+    )
+
+    lines.append(
+        f"SLA Compliance Rate: "
+        f"{rate:.2f}%"
+    )
+
+    return "\n".join(
+        lines
+    )
+
+
+# ============================================================
+# FALLBACK - ERROR RATE
+# ============================================================
+
+def generate_error_rate_fallback(
+    data,
+    filters
+):
+
+    lines = []
+
+    lines.append(
+        "Error Rate Analysis"
+    )
+
+    lines.append(
+        "=" * 70
+    )
+
+    errors = data.get(
+        "errors"
+    )
+
+    if not errors:
+
+        lines.append(
+            "No matching ticket data was found."
+        )
+
+        return "\n".join(
+            lines
+        )
+
+    total = errors.get(
+        "total_tickets",
+        0
+    ) or 0
+
+    error_count = errors.get(
+        "errors",
+        0
+    ) or 0
+
+    if total > 0:
+
+        rate = (
+            error_count / total
+        ) * 100
+
+    else:
+
+        rate = 0
+
+    lines.append(
+        f"Total Tickets: {total}"
+    )
+
+    lines.append(
+        f"Errors: {error_count}"
+    )
+
+    lines.append(
+        f"Error Rate: {rate:.2f}%"
+    )
+
+    return "\n".join(
+        lines
+    )
+
+
+# ============================================================
+# FALLBACK - RESOLUTION
+# ============================================================
+
+def generate_resolution_fallback(
+    data,
+    filters
+):
+
+    lines = []
+
+    lines.append(
+        "Resolution Analysis"
+    )
+
+    lines.append(
+        "=" * 70
+    )
+
+    resolutions = data.get(
+        "resolutions",
+        []
+    )
+
+    if not resolutions:
+
+        lines.append(
+            "No resolution data was found."
+        )
+
+        return "\n".join(
+            lines
+        )
+
+    lines.append(
+        "Resolution Types:"
+    )
+
+    for row in resolutions:
+
+        lines.append(
+            f"- {row.get('Resolution_Type')}: "
+            f"{row.get('ticket_count')} tickets"
+        )
+
+    return "\n".join(
+        lines
+    )
+
+
+# ============================================================
+# FALLBACK - ROOT CAUSE
+# ============================================================
+
+def generate_root_cause_fallback(
+    data,
+    filters
+):
+
+    lines = []
+
+    lines.append(
+        "Root Cause Analysis"
+    )
+
+    lines.append(
+        "=" * 70
+    )
+
+    root_causes = data.get(
+        "root_causes",
+        []
+    )
+
+    if not root_causes:
+
+        lines.append(
+            "No root cause data was found."
+        )
+
+        return "\n".join(
+            lines
+        )
+
+    for row in root_causes:
+
+        lines.append(
+            f"- {row.get('Root_Cause')}: "
+            f"{row.get('ticket_count')} tickets"
+        )
+
+    return "\n".join(
+        lines
+    )
+
+
+# ============================================================
+# FALLBACK - RECOMMENDATION
+# ============================================================
+
+def generate_recommendation_fallback(
+    data,
+    filters
+):
+
+    lines = []
+
+    lines.append(
+        "IT Helpdesk Recommendation"
+    )
+
+    lines.append(
+        "=" * 70
+    )
+
+    issues = data.get(
+        "common_issues",
+        []
+    )
+
+    if issues:
+
+        top_issue = issues[0]
+
+        lines.append(
+            "Based on the historical ticket data, "
+            "the highest-volume issue category is "
+            f"{top_issue.get('Category')} "
+            f"with {top_issue.get('ticket_count')} tickets."
+        )
+
+        lines.append("")
+
+        lines.append(
+            "Consider prioritizing knowledge articles, "
+            "standard troubleshooting procedures, "
+            "and support automation for high-volume "
+            "issue categories."
+        )
+
+    else:
+
+        lines.append(
+            "No matching ticket data was found."
+        )
+
+    return "\n".join(
+        lines
+    )
+
+
+# ============================================================
+# FALLBACK - GENERAL
+# ============================================================
+
+def generate_general_fallback(
+    question,
+    filters
+):
+
+    lines = []
+
+    lines.append(
+        "IT Helpdesk Knowledge Response"
+    )
+
+    lines.append(
+        "=" * 70
+    )
+
+    lines.append("")
+
+    lines.append(
+        "Question:"
+    )
+
+    lines.append(
+        question
+    )
+
+    lines.append("")
+
+    if filters:
+
+        lines.append(
+            "Detected Filters:"
+        )
+
+        for key, value in filters.items():
+
+            lines.append(
+                f"- {key}: {value}"
+            )
+
+        lines.append("")
+
+    lines.append(
+        "No direct knowledge-base response "
+        "could be generated for this question."
+    )
+
+    return "\n".join(
+        lines
+    )
+
+
+# ============================================================
+# FALLBACK - PREVENTION
+# ============================================================
+
+def generate_prevention_fallback(
+    question,
+    data,
+    filters
+):
+
+    lines = []
+
+    lines.append(
+        "IT Helpdesk Prevention Guidance"
+    )
+
+    lines.append(
+        "=" * 70
+    )
+
+    lines.append("")
+
+    lines.append(
+        "Historical Evidence:"
+    )
+
+    issues = data.get(
+        "common_issues",
+        []
+    )
+
+    if issues:
+
+        for row in issues[:5]:
+
+            lines.append(
+                f"- {row.get('Category')}: "
+                f"{row.get('ticket_count')} tickets"
+            )
+
+    else:
+
+        lines.append(
+            "- No matching historical ticket data found."
+        )
+
+    lines.append("")
+
+    lines.append(
+        "Suggested Prevention Guidance:"
+    )
+
+    lines.append(
+        "- Standardize troubleshooting procedures."
+    )
+
+    lines.append(
+        "- Maintain clear knowledge-base articles."
+    )
+
+    lines.append(
+        "- Identify recurring high-volume issues."
+    )
+
+    lines.append(
+        "- Provide preventive guidance for common problems."
+    )
+
+    return "\n".join(
+        lines
+    )
+
+
+# ============================================================
+# APPLICATION INSTALLATION FALLBACK
+# ============================================================
+
+def generate_installation_fallback(
+    question
+):
+
+    application = normalize_text(
+        question
+    )
+
+    lines = []
+
+    lines.append(
+        "Application Installation Request"
+    )
+
+    lines.append(
+        "=" * 70
+    )
+
+    lines.append("")
+
+    lines.append(
+        "This request requires application installation "
+        "or software download assistance."
+    )
+
+    lines.append("")
+
+    lines.append(
+        "Please address this request to the appropriate "
+        "technical support team or technical team member "
+        "who is authorized to download and install the "
+        "required application."
+    )
+
+    lines.append("")
+
+    lines.append(
+        "The technical team can verify the application, "
+        "installation requirements, access permissions, "
+        "and approved installation procedure."
+    )
+
+    lines.append("")
+
+    lines.append(
+        "User Request:"
+    )
+
+    lines.append(
+        question
+    )
+
+    return "\n".join(
+        lines
+    )
+
+
+# ============================================================
+# VALIDATE FILTERS
+# ============================================================
+
+def validate_filters_against_data(
+    connection,
+    filters
+):
+
+    valid_filters = {}
+
+    for column, value in filters.items():
+
+        if not has_column(
+            column
+        ):
+
+            continue
+
+        try:
+
+            cursor = connection.cursor()
+
+            query = f"""
+                SELECT COUNT(*)
+                FROM {TICKETS_TABLE}
+                WHERE `{column}` = %s
+            """
+
+            cursor.execute(
+                query,
+                [value]
+            )
+
+            count = cursor.fetchone()[0]
+
+            cursor.close()
+
+            if count > 0:
+
+                valid_filters[column] = value
+
+        except Exception:
+
+            pass
+
+    return valid_filters
+
+
+# ============================================================
+# PREPARE KB EVIDENCE
+# ============================================================
+
+def prepare_kb_evidence(
+    row
+):
+
+    evidence = {}
+
+    for column in row.index:
+
+        value = row[column]
+
+        if value is None:
+            continue
+
+        if str(value).lower() == "nan":
+            continue
+
+        evidence[column] = normalize_text(
+            value
+        )
+
+    return evidence
+
+
+# ============================================================
+# KB METADATA VALUE
 # ============================================================
 
 def kb_metadata_value(
     row,
-    possible_columns
+    column
 ):
 
-    for column in possible_columns:
+    try:
 
-        if column in row.index:
+        value = row[column]
 
-            value = normalize_text(
-                row.get(column)
-            )
+        if value is None:
+            return ""
 
-            if value:
+        return normalize_text(
+            value
+        )
 
-                return value
+    except Exception:
 
-    return ""
+        return ""
 
+
+# ============================================================
+# KB FILTER MATCH
+# ============================================================
 
 def kb_row_matches_filters(
     row,
     filters
 ):
 
-    if not filters:
-
-        return True
-
-    column_mapping = {
-
-        "Region": [
-            "Region"
-        ],
-
-        "Account": [
-            "Account"
-        ],
-
-        "Project": [
-            "Project"
-        ],
-
-        "Department": [
-            "Department"
-        ],
-
-        "Category": [
-            "Category"
-        ],
-
-        "Sub_Category": [
-            "Sub_Category",
-            "Sub-Category"
-        ]
-
-    }
-
-    for filter_key, filter_value in filters.items():
-
-        possible_columns = column_mapping.get(
-            filter_key
-        )
-
-        if not possible_columns:
-
-            continue
+    for column, value in filters.items():
 
         kb_value = kb_metadata_value(
             row,
-            possible_columns
+            column
         )
 
-        # If KB has this field and it contains a value,
-        # require an exact normalized match.
-        if kb_value:
+        if not kb_value:
 
-            if (
-                normalize_for_matching(kb_value)
-                !=
-                normalize_for_matching(filter_value)
-            ):
+            return False
 
-                return False
+        if normalize_for_matching(
+            kb_value
+        ) != normalize_for_matching(
+            value
+        ):
+
+            return False
 
     return True
 
 
 # ============================================================
-# KB RELEVANCE SCORE
-#
-# FAISS gives semantic similarity.
-#
-# This additional score gives preference to KB records
-# matching explicit user filters.
+# KB FILTER MATCH SCORE
 # ============================================================
 
 def calculate_kb_filter_match_score(
@@ -2085,95 +2293,34 @@ def calculate_kb_filter_match_score(
 
     score = 0
 
-    column_mapping = {
-
-        "Region": [
-            "Region"
-        ],
-
-        "Account": [
-            "Account"
-        ],
-
-        "Project": [
-            "Project"
-        ],
-
-        "Department": [
-            "Department"
-        ],
-
-        "Category": [
-            "Category"
-        ],
-
-        "Sub_Category": [
-            "Sub_Category",
-            "Sub-Category"
-        ]
-
-    }
-
-    for filter_key, filter_value in filters.items():
-
-        possible_columns = column_mapping.get(
-            filter_key,
-            []
-        )
+    for column, value in filters.items():
 
         kb_value = kb_metadata_value(
             row,
-            possible_columns
+            column
         )
 
-        if kb_value:
+        if normalize_for_matching(
+            kb_value
+        ) == normalize_for_matching(
+            value
+        ):
 
-            if (
-                normalize_for_matching(kb_value)
-                ==
-                normalize_for_matching(filter_value)
-            ):
-
-                score += 1
+            score += 1
 
     return score
 
 
 # ============================================================
-# KB SEARCH
-#
-# IMPORTANT CHANGE:
-#
-# Search more FAISS candidates first.
-# Then use the detected database filters to rank relevant
-# KB articles higher.
-#
-# This prevents examples such as:
-#
-# User:
-#   Project B
-#
-# KB:
-#   unrelated Hardware article
-#
-# from being blindly sent to Ollama.
+# SEARCH KB
 # ============================================================
 
 def search_kb(
     question,
-    filters=None,
-    top_k=KB_TOP_K
+    filters
 ):
 
     if not RAG_AVAILABLE:
-
-        return []
-
-    if (
-        embedding_model is None
-        or faiss_index is None
-        or kb_metadata is None
-    ):
 
         return []
 
@@ -2181,143 +2328,76 @@ def search_kb(
 
         import numpy as np
 
-        candidate_k = min(
-            KB_SEARCH_CANDIDATES,
-            faiss_index.ntotal
-        )
-
-        if candidate_k <= 0:
-
-            return []
-
-        query_embedding = embedding_model.encode(
-
-            [question],
-
-            normalize_embeddings=True
-
-        )
-
-        query_embedding = np.asarray(
-            query_embedding,
-            dtype="float32"
-        )
-
-        scores, indexes = (
-            faiss_index.search(
-                query_embedding,
-                candidate_k
+        query_embedding = (
+            embedding_model.encode(
+                [question],
+                normalize_embeddings=True
             )
         )
 
-        candidates = []
+        scores, indices = (
+            faiss_index.search(
+                np.asarray(
+                    query_embedding,
+                    dtype="float32"
+                ),
+                KB_SEARCH_CANDIDATES
+            )
+        )
+
+        results = []
 
         for score, index in zip(
             scores[0],
-            indexes[0]
+            indices[0]
         ):
 
             if index < 0:
+                continue
+
+            if index >= len(
+                kb_metadata
+            ):
 
                 continue
 
-            if index >= len(kb_metadata):
-
-                continue
-
-            row = (
-                kb_metadata.iloc[index]
-            )
+            row = kb_metadata.iloc[
+                index
+            ]
 
             filter_score = (
                 calculate_kb_filter_match_score(
                     row,
-                    filters or {}
+                    filters
                 )
             )
 
-            exact_filter_match = (
-                kb_row_matches_filters(
-                    row,
-                    filters or {}
-                )
+            results.append(
+                {
+                    "score": float(score),
+
+                    "filter_score": filter_score,
+
+                    "metadata": row
+                }
             )
 
-            candidates.append({
-
-                "similarity":
-                    round(
-                        float(score),
-                        4
-                    ),
-
-                "filter_match_score":
-                    filter_score,
-
-                "exact_filter_match":
-                    exact_filter_match,
-
-                "metadata":
-                    row.to_dict()
-
-            })
-
-        if not candidates:
-
-            return []
-
-        # ----------------------------------------------------
-        # First preference:
-        #
-        # 1. Exact filter match
-        # 2. Number of matched filters
-        # 3. Semantic similarity
-        # ----------------------------------------------------
-
-        candidates.sort(
-
-            key=lambda item: (
-
-                item["exact_filter_match"],
-
-                item["filter_match_score"],
-
-                item["similarity"]
-
+        results.sort(
+            key=lambda x: (
+                x["filter_score"],
+                x["score"]
             ),
-
             reverse=True
-
         )
 
-        # ----------------------------------------------------
-        # If explicit filters exist and matching KB records
-        # are available, return only matching records.
-        # ----------------------------------------------------
+        return results[
+            :KB_TOP_K
+        ]
 
-        if filters:
-
-            matching_candidates = [
-
-                item
-
-                for item in candidates
-
-                if item["exact_filter_match"]
-
-            ]
-
-            if matching_candidates:
-
-                candidates = matching_candidates
-
-        return candidates[:top_k]
-
-    except Exception as error:
+    except Exception as e:
 
         print(
-            "KB search warning:",
-            error
+            f"KB search failed: {e}"
         )
 
         return []
@@ -2333,1106 +2413,19 @@ def get_filter_text(
 
     if not filters:
 
-        return "No filters applied"
+        return "No specific filters detected."
+
+    parts = []
+
+    for key, value in filters.items():
+
+        parts.append(
+            f"{key}={value}"
+        )
 
     return ", ".join(
-
-        f"{key} = {value}"
-
-        for key, value in filters.items()
-
+        parts
     )
-
-
-# ============================================================
-# FORMAT COMMON ISSUES
-# ============================================================
-
-def generate_common_issues_fallback(
-    analytics,
-    filters
-):
-
-    common_issues = analytics.get(
-        "common_issues",
-        []
-    )
-
-    filter_text = get_filter_text(
-        filters
-    )
-
-    if not common_issues:
-
-        return (
-            "No historical issue data was found.\n\n"
-            f"Filters: {filter_text}"
-        )
-
-    lines = []
-
-    lines.append(
-        "Common / Recurring Issues"
-    )
-
-    lines.append("=" * 70)
-
-    lines.append(
-        f"Filters: {filter_text}"
-    )
-
-    lines.append("")
-
-    lines.append(
-        f"Total issue groups returned: "
-        f"{len(common_issues)}"
-    )
-
-    lines.append("")
-
-    for index, row in enumerate(
-        common_issues,
-        start=1
-    ):
-
-        category = normalize_text(
-            row.get("Category")
-        )
-
-        sub_category = normalize_text(
-            row.get("Sub_Category")
-        )
-
-        issue_type = normalize_text(
-            row.get("Issue_Type")
-        )
-
-        ticket_count = row.get(
-            "Ticket_Count"
-        )
-
-        avg_hours = row.get(
-            "Avg_Resolution_Hours"
-        )
-
-        sla = row.get(
-            "SLA_Compliance_Percentage"
-        )
-
-        lines.append(
-            f"{index}. "
-            f"Category: {category} | "
-            f"Sub-Category: {sub_category} | "
-            f"Issue Type: {issue_type}"
-        )
-
-        lines.append(
-            f"   Ticket Count: {ticket_count}"
-        )
-
-        lines.append(
-            f"   Average Resolution Time: "
-            f"{avg_hours} hours"
-        )
-
-        lines.append(
-            f"   SLA Compliance: {sla}%"
-        )
-
-        lines.append("")
-
-    lines.append(
-        "Ranking and metrics are calculated "
-        "directly from historical MySQL ticket data."
-    )
-
-    return "\n".join(
-        lines
-    )
-
-
-# ============================================================
-# FORMAT ANALYTICS
-# ============================================================
-
-def generate_analytics_fallback(
-    analytics,
-    filters
-):
-
-    overall = analytics.get(
-        "overall",
-        {}
-    )
-
-    filter_text = get_filter_text(
-        filters
-    )
-
-    total = overall.get(
-        "Total_Tickets",
-        0
-    )
-
-    if total is None:
-
-        total = 0
-
-    if total == 0:
-
-        return (
-            "No historical tickets were found.\n\n"
-            f"Filters: {filter_text}"
-        )
-
-    lines = []
-
-    lines.append(
-        "Historical Analytics"
-    )
-
-    lines.append("=" * 70)
-
-    lines.append(
-        f"Filters: {filter_text}"
-    )
-
-    lines.append("")
-
-    lines.append(
-        f"Total tickets: "
-        f"{overall.get('Total_Tickets')}"
-    )
-
-    lines.append(
-        f"Closed tickets: "
-        f"{overall.get('Closed_Tickets')}"
-    )
-
-    lines.append(
-        f"Open tickets: "
-        f"{overall.get('Open_Tickets')}"
-    )
-
-    lines.append(
-        f"Average resolution time: "
-        f"{overall.get('Average_Resolution_Hours')} hours"
-    )
-
-    lines.append(
-        f"SLA compliance: "
-        f"{overall.get('SLA_Compliance_Percentage')}%"
-    )
-
-    lines.append(
-        f"SLA breached tickets: "
-        f"{overall.get('SLA_Breached_Tickets')}"
-    )
-
-    lines.append("")
-
-    lines.append(
-        "All values are calculated directly "
-        "from historical MySQL ticket data."
-    )
-
-    return "\n".join(
-        lines
-    )
-
-
-# ============================================================
-# FORMAT SLA RATE
-# ============================================================
-
-def generate_sla_rate_fallback(
-    analytics,
-    filters
-):
-
-    rates = analytics.get(
-        "sla_rates",
-        {}
-    )
-
-    filter_text = get_filter_text(
-        filters
-    )
-
-    total = rates.get(
-        "Total_Tickets"
-    )
-
-    if not total:
-
-        return (
-            "No historical tickets were found "
-            "for the selected filters.\n\n"
-            f"Filters: {filter_text}"
-        )
-
-    lines = []
-
-    lines.append(
-        "Historical SLA Analytics"
-    )
-
-    lines.append("=" * 70)
-
-    lines.append(
-        f"Filters: {filter_text}"
-    )
-
-    lines.append("")
-
-    lines.append(
-        f"Total tickets: {total}"
-    )
-
-    lines.append(
-        f"SLA met: "
-        f"{rates.get('SLA_Met_Tickets')}"
-    )
-
-    lines.append(
-        f"SLA breached: "
-        f"{rates.get('SLA_Breached_Tickets')}"
-    )
-
-    lines.append(
-        f"SLA breach rate: "
-        f"{rates.get('SLA_Breach_Rate')}%"
-    )
-
-    lines.append(
-        f"SLA compliance rate: "
-        f"{rates.get('SLA_Compliance_Rate')}%"
-    )
-
-    lines.append("")
-
-    lines.append(
-        "SLA values are calculated directly "
-        "from historical MySQL ticket data."
-    )
-
-    return "\n".join(
-        lines
-    )
-
-
-# ============================================================
-# FORMAT ERROR RATE
-# ============================================================
-
-def generate_error_rate_fallback(
-    analytics,
-    filters
-):
-
-    error_data = analytics.get(
-        "error_rates",
-        {}
-    )
-
-    filter_text = get_filter_text(
-        filters
-    )
-
-    if not error_data.get(
-        "Available"
-    ):
-
-        return (
-            "Error rate cannot be calculated from "
-            "the current ticket dataset because there "
-            "is no explicit error or failure indicator.\n\n"
-            f"Filters: {filter_text}\n\n"
-            "Note: SLA breach rate is not automatically "
-            "treated as error rate."
-        )
-
-    total = error_data.get(
-        "Total_Tickets",
-        0
-    )
-
-    if not total:
-
-        return (
-            "No historical tickets were found.\n\n"
-            f"Filters: {filter_text}"
-        )
-
-    lines = []
-
-    lines.append(
-        "Historical Error Rate Analytics"
-    )
-
-    lines.append("=" * 70)
-
-    lines.append(
-        f"Filters: {filter_text}"
-    )
-
-    lines.append("")
-
-    lines.append(
-        f"Error indicator used: "
-        f"{error_data.get('Error_Column')}"
-    )
-
-    lines.append(
-        f"Total tickets: "
-        f"{error_data.get('Total_Tickets')}"
-    )
-
-    lines.append(
-        f"Error tickets: "
-        f"{error_data.get('Error_Tickets')}"
-    )
-
-    lines.append(
-        f"Error rate: "
-        f"{error_data.get('Error_Rate')}%"
-    )
-
-    lines.append("")
-
-    lines.append(
-        "Error rate is calculated using the explicit "
-        "error/failure field in MySQL."
-    )
-
-    return "\n".join(
-        lines
-    )
-
-
-# ============================================================
-# FORMAT RESOLUTIONS
-# ============================================================
-
-def generate_resolution_fallback(
-    analytics,
-    filters
-):
-
-    resolutions = analytics.get(
-        "resolutions",
-        []
-    )
-
-    filter_text = get_filter_text(
-        filters
-    )
-
-    if not resolutions:
-
-        return (
-            "There is insufficient historical "
-            "resolution evidence for the "
-            "selected filters.\n\n"
-            f"Filters: {filter_text}"
-        )
-
-    lines = []
-
-    lines.append(
-        "Historical Resolutions"
-    )
-
-    lines.append("=" * 70)
-
-    lines.append(
-        f"Filters: {filter_text}"
-    )
-
-    lines.append("")
-
-    lines.append(
-        f"Total resolution groups returned: "
-        f"{len(resolutions)}"
-    )
-
-    lines.append("")
-
-    for index, row in enumerate(
-        resolutions,
-        start=1
-    ):
-
-        resolution_type = normalize_text(
-            row.get(
-                "Resolution_Type"
-            )
-        )
-
-        description = normalize_text(
-            row.get(
-                "Resolution_Description"
-            )
-        )
-
-        count = row.get(
-            "Ticket_Count"
-        )
-
-        avg = row.get(
-            "Avg_Resolution_Hours"
-        )
-
-        sla = row.get(
-            "SLA_Compliance_Percentage"
-        )
-
-        lines.append(
-            f"{index}. Resolution Type: "
-            f"{resolution_type}"
-        )
-
-        lines.append(
-            f"   Resolution: {description}"
-        )
-
-        lines.append(
-            f"   Historical Ticket Count: {count}"
-        )
-
-        lines.append(
-            f"   Average Resolution Time: "
-            f"{avg} hours"
-        )
-
-        lines.append(
-            f"   SLA Compliance: {sla}%"
-        )
-
-        lines.append("")
-
-    lines.append(
-        "The above resolutions are historical "
-        "records from MySQL."
-    )
-
-    lines.append(
-        "They do not guarantee that the same "
-        "resolution will work for a future ticket."
-    )
-
-    return "\n".join(
-        lines
-    )
-
-
-# ============================================================
-# FORMAT ROOT CAUSES
-# ============================================================
-
-def generate_root_cause_fallback(
-    analytics,
-    filters
-):
-
-    root_causes = analytics.get(
-        "root_causes",
-        []
-    )
-
-    filter_text = get_filter_text(
-        filters
-    )
-
-    if not root_causes:
-
-        return (
-            "No historical root-cause evidence "
-            "was found.\n\n"
-            f"Filters: {filter_text}"
-        )
-
-    lines = []
-
-    lines.append(
-        "Historical Root Causes"
-    )
-
-    lines.append("=" * 70)
-
-    lines.append(
-        f"Filters: {filter_text}"
-    )
-
-    lines.append("")
-
-    for index, row in enumerate(
-        root_causes,
-        start=1
-    ):
-
-        root_cause = normalize_text(
-            row.get(
-                "Root_Cause"
-            )
-        )
-
-        count = row.get(
-            "Ticket_Count"
-        )
-
-        avg = row.get(
-            "Avg_Resolution_Hours"
-        )
-
-        sla = row.get(
-            "SLA_Compliance_Percentage"
-        )
-
-        lines.append(
-            f"{index}. Root Cause: "
-            f"{root_cause}"
-        )
-
-        lines.append(
-            f"   Ticket Count: {count}"
-        )
-
-        lines.append(
-            f"   Average Resolution Time: "
-            f"{avg} hours"
-        )
-
-        lines.append(
-            f"   SLA Compliance: {sla}%"
-        )
-
-        lines.append("")
-
-    return "\n".join(
-        lines
-    )
-
-
-# ============================================================
-# RECOMMENDATION
-# ============================================================
-
-def generate_recommendation_fallback(
-    analytics,
-    filters
-):
-
-    resolutions = analytics.get(
-        "resolutions",
-        []
-    )
-
-    filter_text = get_filter_text(
-        filters
-    )
-
-    if not resolutions:
-
-        return (
-            "There is insufficient historical "
-            "evidence to make a reliable recommendation.\n\n"
-            f"Filters: {filter_text}"
-        )
-
-    best = resolutions[0]
-
-    resolution_type = normalize_text(
-        best.get(
-            "Resolution_Type"
-        )
-    )
-
-    description = normalize_text(
-        best.get(
-            "Resolution_Description"
-        )
-    )
-
-    ticket_count = best.get(
-        "Ticket_Count"
-    )
-
-    avg_hours = best.get(
-        "Avg_Resolution_Hours"
-    )
-
-    sla = best.get(
-        "SLA_Compliance_Percentage"
-    )
-
-    lines = []
-
-    lines.append(
-        "Historical Recommendation"
-    )
-
-    lines.append("=" * 70)
-
-    lines.append(
-        f"Filters: {filter_text}"
-    )
-
-    lines.append("")
-
-    lines.append(
-        "Recommended starting point:"
-    )
-
-    lines.append(
-        f"{resolution_type} - {description}"
-    )
-
-    lines.append("")
-
-    lines.append(
-        "Historical evidence:"
-    )
-
-    lines.append(
-        f"- Ticket count: {ticket_count}"
-    )
-
-    lines.append(
-        f"- Average resolution time: "
-        f"{avg_hours} hours"
-    )
-
-    lines.append(
-        f"- SLA compliance: {sla}%"
-    )
-
-    lines.append("")
-
-    lines.append(
-        "Complete historical resolution evidence:"
-    )
-
-    lines.append("")
-
-    for index, row in enumerate(
-        resolutions,
-        start=1
-    ):
-
-        rtype = normalize_text(
-            row.get(
-                "Resolution_Type"
-            )
-        )
-
-        desc = normalize_text(
-            row.get(
-                "Resolution_Description"
-            )
-        )
-
-        count = row.get(
-            "Ticket_Count"
-        )
-
-        avg = row.get(
-            "Avg_Resolution_Hours"
-        )
-
-        sla_value = row.get(
-            "SLA_Compliance_Percentage"
-        )
-
-        lines.append(
-            f"{index}. {rtype} - {desc}"
-        )
-
-        lines.append(
-            f"   Tickets: {count}"
-        )
-
-        lines.append(
-            f"   Avg resolution: {avg} hours"
-        )
-
-        lines.append(
-            f"   SLA compliance: {sla_value}%"
-        )
-
-        lines.append("")
-
-    lines.append(
-        "Recommendation is based on historical "
-        "MySQL evidence and does not guarantee "
-        "the same result for a future ticket."
-    )
-
-    return "\n".join(
-        lines
-    )
-
-
-# ============================================================
-# GENERAL FALLBACK
-# ============================================================
-
-def generate_general_fallback(
-    analytics,
-    filters
-):
-
-    overall = analytics.get(
-        "overall",
-        {}
-    )
-
-    common_issues = analytics.get(
-        "common_issues",
-        []
-    )
-
-    filter_text = get_filter_text(
-        filters
-    )
-
-    lines = []
-
-    lines.append(
-        "IT Helpdesk Historical Overview"
-    )
-
-    lines.append("")
-
-    lines.append(
-        f"Filters: {filter_text}"
-    )
-
-    lines.append("")
-
-    lines.append(
-        f"Total tickets: "
-        f"{overall.get('Total_Tickets', 0)}"
-    )
-
-    lines.append(
-        f"Closed tickets: "
-        f"{overall.get('Closed_Tickets', 0)}"
-    )
-
-    lines.append(
-        f"Open tickets: "
-        f"{overall.get('Open_Tickets', 0)}"
-    )
-
-    lines.append(
-        f"Average resolution time: "
-        f"{overall.get('Average_Resolution_Hours')} hours"
-    )
-
-    lines.append(
-        f"SLA compliance: "
-        f"{overall.get('SLA_Compliance_Percentage')}%"
-    )
-
-    if common_issues:
-
-        lines.append("")
-
-        lines.append(
-            "Top issues:"
-        )
-
-        for index, row in enumerate(
-            common_issues[:10],
-            start=1
-        ):
-
-            lines.append(
-
-                f"{index}. "
-                f"{row.get('Category')} - "
-                f"{row.get('Sub_Category')} - "
-                f"{row.get('Issue_Type')} "
-                f"({row.get('Ticket_Count')} tickets)"
-
-            )
-
-    return "\n".join(
-        lines
-    )
-
-
-# ============================================================
-# PREVENTION FALLBACK
-# ============================================================
-
-def generate_prevention_fallback(
-    analytics,
-    filters
-):
-
-    root_causes = analytics.get(
-        "root_causes",
-        []
-    )
-
-    resolutions = analytics.get(
-        "resolutions",
-        []
-    )
-
-    filter_text = get_filter_text(
-        filters
-    )
-
-    lines = []
-
-    lines.append(
-        "Historical Prevention Guidance"
-    )
-
-    lines.append("=" * 70)
-
-    lines.append(
-        f"Filters: {filter_text}"
-    )
-
-    lines.append("")
-
-    if root_causes:
-
-        lines.append(
-            "Historical root-cause evidence:"
-        )
-
-        lines.append("")
-
-        for index, row in enumerate(
-            root_causes[:10],
-            start=1
-        ):
-
-            lines.append(
-                f"{index}. {row.get('Root_Cause')}"
-            )
-
-            lines.append(
-                f"   Historical tickets: "
-                f"{row.get('Ticket_Count')}"
-            )
-
-        lines.append("")
-
-    if resolutions:
-
-        lines.append(
-            "Historical actions/resolutions used:"
-        )
-
-        lines.append("")
-
-        for index, row in enumerate(
-            resolutions[:10],
-            start=1
-        ):
-
-            lines.append(
-                f"{index}. "
-                f"{row.get('Resolution_Type')} - "
-                f"{row.get('Resolution_Description')}"
-            )
-
-            lines.append(
-                f"   Historical tickets: "
-                f"{row.get('Ticket_Count')}"
-            )
-
-            lines.append(
-                f"   SLA compliance: "
-                f"{row.get('SLA_Compliance_Percentage')}%"
-            )
-
-        lines.append("")
-
-    if not root_causes and not resolutions:
-
-        return (
-            "There is insufficient historical evidence "
-            "to provide prevention guidance.\n\n"
-            f"Filters: {filter_text}"
-        )
-
-    lines.append(
-        "Prevention guidance should be based on "
-        "addressing the historical root causes and "
-        "standardizing the actions that were used "
-        "successfully in similar historical tickets."
-    )
-
-    lines.append("")
-
-    lines.append(
-        "This is based on historical ticket evidence "
-        "and should be validated before operational use."
-    )
-
-    return "\n".join(
-        lines
-    )
-
-
-# ============================================================
-# FILTER VALIDATION
-# ============================================================
-
-def validate_filters_against_data(
-    analytics,
-    filters
-):
-
-    overall = analytics.get(
-        "overall",
-        {}
-    )
-
-    total = overall.get(
-        "Total_Tickets"
-    )
-
-    if total is None:
-
-        return False
-
-    if total == 0:
-
-        return False
-
-    return True
-
-
-# ============================================================
-# BUILD KB EVIDENCE
-#
-# This converts KB records into a compact JSON structure
-# for Ollama.
-# ============================================================
-
-def prepare_kb_evidence(
-    kb_results
-):
-
-    evidence = []
-
-    for item in kb_results:
-
-        metadata = item.get(
-            "metadata",
-            {}
-        )
-
-        evidence.append({
-
-            "similarity":
-                item.get(
-                    "similarity"
-                ),
-
-            "filter_match_score":
-                item.get(
-                    "filter_match_score"
-                ),
-
-            "KB_ID":
-                metadata.get(
-                    "KB_ID",
-                    metadata.get(
-                        "KB_Id",
-                        ""
-                    )
-                ),
-
-            "Title":
-                metadata.get(
-                    "Title",
-                    ""
-                ),
-
-            "Problem":
-                metadata.get(
-                    "Problem",
-                    ""
-                ),
-
-            "Symptoms":
-                metadata.get(
-                    "Symptoms",
-                    ""
-                ),
-
-            "Resolution":
-                metadata.get(
-                    "Resolution",
-                    metadata.get(
-                        "Resolution_Description",
-                        ""
-                    )
-                ),
-
-            "Resolution_Type":
-                metadata.get(
-                    "Resolution_Type",
-                    ""
-                ),
-
-            "Category":
-                metadata.get(
-                    "Category",
-                    ""
-                ),
-
-            "Sub_Category":
-                metadata.get(
-                    "Sub_Category",
-                    metadata.get(
-                        "Sub-Category",
-                        ""
-                    )
-                ),
-
-            "Issue_Type":
-                metadata.get(
-                    "Issue_Type",
-                    ""
-                ),
-
-            "Region":
-                metadata.get(
-                    "Region",
-                    ""
-                ),
-
-            "Account":
-                metadata.get(
-                    "Account",
-                    ""
-                ),
-
-            "Project":
-                metadata.get(
-                    "Project",
-                    ""
-                ),
-
-            "Department":
-                metadata.get(
-                    "Department",
-                    ""
-                )
-
-        })
-
-    return evidence
 
 
 # ============================================================
@@ -3441,279 +2434,147 @@ def prepare_kb_evidence(
 
 def build_llm_prompt(
     question,
-    filters,
     query_type,
-    analytics,
+    filters,
+    mysql_data,
     kb_results
 ):
 
-    source_data = {
+    prompt = []
 
-        "filters":
-            filters,
-
-        "overall":
-            analytics.get(
-                "overall",
-                {}
-            ),
-
-        "common_issues":
-            analytics.get(
-                "common_issues",
-                []
-            ),
-
-        "root_causes":
-            analytics.get(
-                "root_causes",
-                []
-            ),
-
-        "resolutions":
-            analytics.get(
-                "resolutions",
-                []
-            ),
-
-        "sla_rates":
-            analytics.get(
-                "sla_rates",
-                {}
-            ),
-
-        "error_rates":
-            analytics.get(
-                "error_rates",
-                {}
-            ),
-
-        "kb_results":
-            prepare_kb_evidence(
-                kb_results
-            )
-
-    }
-
-    source_json = json.dumps(
-        source_data,
-        indent=2,
-        default=str
+    prompt.append(
+        "You are an IT Helpdesk Ticket Intelligence assistant."
     )
 
-    prompt = f"""
-
-You are an IT Helpdesk Ticket Intelligence AI.
-
-USER QUESTION:
-{question}
-
-QUERY TYPE:
-{query_type}
-
-SOURCE DATA:
-{source_json}
-
-
-STRICT RULES
-===========
-
-1. Use ONLY the supplied source data.
-
-2. MySQL is the source of truth for:
-
-   - ticket counts
-   - resolution times
-   - SLA metrics
-   - Category
-   - Sub_Category
-   - Issue_Type
-   - Root_Cause
-   - Resolution_Type
-   - Resolution_Description
-
-3. KB results are supporting knowledge only.
-
-4. Do NOT invent facts.
-
-5. Do NOT change numerical values.
-
-6. Do NOT estimate numbers.
-
-7. Do NOT infer missing values.
-
-8. Do NOT use general IT knowledge as if it came
-   from the historical ticket data.
-
-9. Do NOT claim a resolution guarantees prevention
-   or future success.
-
-10. Answer the user's actual question directly.
-
-11. Do NOT explain the system architecture.
-
-12. Do NOT mention the query-processing implementation.
-
-13. Do NOT introduce filters that are not present
-    in the supplied "filters" object.
-
-14. The "filters" object represents the filters
-    explicitly detected from the user's question.
-
-15. If the filters object says:
-
-       "Region": "APAC"
-       "Priority": "P1-Critical"
-
-    do NOT add:
-
-       "Department": "IT"
-
-    unless Department is explicitly present in the
-    filters object.
-
-16. NEVER infer Department = IT merely because the
-    question contains the word "IT".
-
-17. Preserve exact historical terminology.
-
-18. When reporting historical data, keep the exact
-    values supplied by MySQL for:
-
-       Category
-       Sub_Category
-       Issue_Type
-       Root_Cause
-       Resolution_Type
-       Resolution_Description
-
-19. Do NOT paraphrase historical issue names when
-    presenting historical evidence.
-
-20. Do NOT rename:
-
-       "Unable to connect to VPN"
-
-    into another issue name.
-
-21. Do NOT rename:
-
-       "VPN client configuration issue"
-
-    into another root-cause name.
-
-22. Do NOT rename:
-
-       "VPN configuration"
-
-    into another resolution name.
-
-23. Numerical values must remain exactly as supplied.
-
-24. If MySQL says:
-
-       Ticket_Count = 66
-
-    report 66, not an estimate or rounded value.
-
-25. If a KB article is not relevant to the explicit
-    filters, do not use it as evidence.
-
-26. Prefer KB results whose metadata matches the
-    explicit filters.
-
-27. If relevant KB evidence is unavailable, say so.
-
-28. For GENERAL queries:
-
-    Answer the question using the historical MySQL
-    evidence and relevant KB evidence.
-
-    Do NOT automatically add prevention guidance.
-
-    Only provide prevention guidance when the user
-    actually asks how to prevent, reduce, avoid, or
-    stop an issue.
-
-29. For PREVENTION queries:
-
-    Clearly separate:
-
-       Historical Evidence
-       Suggested Prevention Guidance
-
-    Historical Evidence must contain only facts
-    from MySQL / relevant KB evidence.
-
-    Suggested Prevention Guidance must be clearly
-    presented as guidance derived from that evidence.
-
-30. For RESOLUTION queries:
-
-    Report the historical Resolution_Type and
-    Resolution_Description exactly as supplied.
-
-31. For RECOMMENDATION queries:
-
-    Base the recommendation on historical evidence.
-    Clearly state that it is a historical recommendation
-    and not a guaranteed future result.
-
-32. For SLA_RATE:
-
-    Use SLA metrics only.
-
-    Do NOT call SLA breach rate an error rate.
-
-33. For ERROR_RATE:
-
-    Only calculate or report an error rate if an
-    explicit error/failure field exists.
-
-34. Do NOT treat SLA breach rate as error rate unless
-    the supplied source data explicitly defines them
-    as the same metric.
-
-35. If the historical data is insufficient, clearly
-    say that there is insufficient evidence.
-
-36. Do not mention information that is absent from
-    the supplied source data.
-
-
-ANSWER FORMAT
-=============
-
-Answer naturally.
-
-For historical evidence, preserve the exact
-terminology from the source data.
-
-For PREVENTION:
-
-Historical Evidence:
-- Exact historical issue names
-- Exact root causes
-- Exact historical resolutions
-- Relevant counts/metrics
-
-Suggested Prevention Guidance:
-- Guidance derived from the historical evidence
-
-For GENERAL:
-
-Directly answer the user's question.
-
-Do not automatically add a prevention section.
-
-For specific analytical information, prioritize
-MySQL evidence over KB text.
-
-Provide a concise, accurate answer based strictly
-on the supplied evidence.
-"""
-
-    return prompt
+    prompt.append(
+        ""
+    )
+
+    prompt.append(
+        "IMPORTANT SOURCE RULES:"
+    )
+
+    prompt.append(
+        "1. MySQL is the source of truth for ticket counts, "
+        "resolution times, SLA metrics, Category, Sub_Category, "
+        "Issue_Type, Root_Cause, Resolution_Type and "
+        "Resolution_Description."
+    )
+
+    prompt.append(
+        "2. KB articles provide supporting knowledge only."
+    )
+
+    prompt.append(
+        "3. Never invent facts, numbers, categories, "
+        "filters or ticket information."
+    )
+
+    prompt.append(
+        "4. Preserve exact historical terminology."
+    )
+
+    prompt.append(
+        "5. Do not treat SLA breach as error rate."
+    )
+
+    prompt.append(
+        "6. GENERAL questions should not automatically "
+        "include prevention recommendations."
+    )
+
+    prompt.append(
+        ""
+    )
+
+    prompt.append(
+        f"Query Type: {query_type}"
+    )
+
+    prompt.append(
+        f"Detected Filters: "
+        f"{get_filter_text(filters)}"
+    )
+
+    prompt.append(
+        ""
+    )
+
+    prompt.append(
+        "USER QUESTION:"
+    )
+
+    prompt.append(
+        question
+    )
+
+    prompt.append(
+        ""
+    )
+
+    prompt.append(
+        "MYSQL DATA:"
+    )
+
+    prompt.append(
+        json.dumps(
+            mysql_data,
+            indent=2,
+            default=str
+        )
+    )
+
+    prompt.append(
+        ""
+    )
+
+    prompt.append(
+        "KB SUPPORTING EVIDENCE:"
+    )
+
+    if kb_results:
+
+        for result in kb_results:
+
+            metadata = result[
+                "metadata"
+            ]
+
+            prompt.append(
+                json.dumps(
+                    prepare_kb_evidence(
+                        metadata
+                    ),
+                    indent=2,
+                    default=str
+                )
+            )
+
+    else:
+
+        prompt.append(
+            "No relevant KB evidence found."
+        )
+
+    prompt.append(
+        ""
+    )
+
+    prompt.append(
+        "Provide a concise, accurate answer "
+        "based only on the supplied sources."
+    )
+
+    if query_type == "PREVENTION":
+
+        prompt.append(
+            "Separate historical evidence from "
+            "suggested prevention guidance."
+        )
+
+    return "\n".join(
+        prompt
+    )
 
 
 # ============================================================
@@ -3728,22 +2589,16 @@ def call_ollama(
 
         return None
 
-    payload = {
-
-        "model":
-            OLLAMA_MODEL,
-        "prompt":
-            prompt,
-        "stream":
-            False,
-        "options": {
-            "temperature": 0.0,
-            "num_predict": 500
-        }
-
-    }
-
     try:
+
+        payload = {
+
+            "model": OLLAMA_MODEL,
+
+            "prompt": prompt,
+
+            "stream": False
+        }
 
         response = requests.post(
 
@@ -3752,26 +2607,20 @@ def call_ollama(
             json=payload,
 
             timeout=OLLAMA_TIMEOUT
-
         )
 
         response.raise_for_status()
 
         data = response.json()
 
-        answer = data.get(
-            "response",
-            ""
-        ).strip()
+        return data.get(
+            "response"
+        )
 
-        return answer
+    except Exception as e:
 
-    except Exception as error:
-
-        print()
         print(
-            "Ollama generation error:",
-            error
+            f"Ollama generation failed: {e}"
         )
 
         return None
@@ -3785,110 +2634,129 @@ def process_query(
     question
 ):
 
-    print()
-    print("=" * 70)
-    print("PROCESSING QUERY")
-    print("=" * 70)
-
     question = question.strip()
+
+    if not question:
+
+        return (
+            "Please enter a question."
+        )
+
+    # ========================================================
+    # QUERY TYPE DETECTION
+    # ========================================================
 
     query_type = detect_query_type(
         question
     )
 
     print()
+
     print(
-        "Query type:",
-        query_type
+        f"Detected Query Type: {query_type}"
     )
+
+
+    # ========================================================
+    # INSTALLATION REQUEST
+    #
+    # IMPORTANT:
+    # This block is BEFORE MySQL connection.
+    #
+    # Therefore:
+    # - MySQL is skipped
+    # - FAISS search is skipped
+    # - Ollama generation is skipped
+    # ========================================================
+
+    if query_type == "INSTALLATION":
+
+        print()
+
+        print(
+            "INSTALLATION query detected."
+        )
+
+        print(
+            "MySQL skipped."
+        )
+
+        print(
+            "FAISS skipped."
+        )
+
+        print(
+            "Ollama skipped."
+        )
+
+        return generate_installation_fallback(
+            question
+        )
+
+
+    # ========================================================
+    # DATABASE CONNECTION
+    # ========================================================
 
     connection = None
 
     try:
 
-        # ====================================================
-        # MYSQL
-        # ====================================================
-
         connection = get_db_connection()
 
-        # ====================================================
-        # DATABASE SCHEMA
-        # ====================================================
+        print(
+            "MySQL connected."
+        )
+
+        # ----------------------------------------------------
+        # LOAD SCHEMA
+        # ----------------------------------------------------
 
         load_database_schema(
             connection
         )
 
-        # ====================================================
-        # DATABASE VALUES
-        # ====================================================
-
-        print()
-        print(
-            "Loading database filter values..."
-        )
+        # ----------------------------------------------------
+        # LOAD DATABASE VALUES
+        # ----------------------------------------------------
 
         load_database_values(
             connection
         )
 
-        # ====================================================
-        # FILTERS
-        # ====================================================
+        # ----------------------------------------------------
+        # DETECT FILTERS
+        # ----------------------------------------------------
 
         filters = detect_filters(
             question
         )
 
-        print()
         print(
-            "Detected filters:"
+            f"Detected Filters: {filters}"
         )
 
-        if filters:
+        # ----------------------------------------------------
+        # VALIDATE FILTERS
+        # ----------------------------------------------------
 
-            for key, value in filters.items():
-
-                print(
-                    f"  {key}: {value}"
-                )
-
-        else:
-
-            print(
-                "  None"
-            )
-
-        # ====================================================
-        # MYSQL ANALYTICS
-        # ====================================================
-
-        analytics = run_analytics(
-            connection,
-            filters
-        )
-
-        # ====================================================
-        # VALIDATE
-        # ====================================================
-
-        has_data = validate_filters_against_data(
-            analytics,
-            filters
-        )
-
-        if not has_data:
-
-            filter_text = get_filter_text(
+        filters = (
+            validate_filters_against_data(
+                connection,
                 filters
             )
+        )
 
-            return (
-                "No historical ticket data was found "
-                "for the selected filters.\n\n"
-                f"Filters: {filter_text}"
-            )
+        # ----------------------------------------------------
+        # RUN ANALYTICS
+        # ----------------------------------------------------
+
+        mysql_data = run_analytics(
+            connection,
+            query_type,
+            filters
+        )
+
 
         # ====================================================
         # SPECIFIC
@@ -3896,19 +2764,11 @@ def process_query(
 
         if query_type == "SPECIFIC":
 
-            print()
-            print(
-                "SPECIFIC query detected."
-            )
-
-            print(
-                "Ollama skipped."
-            )
-
-            return generate_common_issues_fallback(
-                analytics,
+            return generate_analytics_fallback(
+                mysql_data,
                 filters
             )
+
 
         # ====================================================
         # ANALYTICS
@@ -3916,19 +2776,11 @@ def process_query(
 
         if query_type == "ANALYTICS":
 
-            print()
-            print(
-                "ANALYTICS query detected."
-            )
-
-            print(
-                "Ollama skipped."
-            )
-
             return generate_analytics_fallback(
-                analytics,
+                mysql_data,
                 filters
             )
+
 
         # ====================================================
         # SLA RATE
@@ -3936,19 +2788,11 @@ def process_query(
 
         if query_type == "SLA_RATE":
 
-            print()
-            print(
-                "SLA_RATE query detected."
-            )
-
-            print(
-                "Ollama skipped."
-            )
-
             return generate_sla_rate_fallback(
-                analytics,
+                mysql_data,
                 filters
             )
+
 
         # ====================================================
         # ERROR RATE
@@ -3956,19 +2800,11 @@ def process_query(
 
         if query_type == "ERROR_RATE":
 
-            print()
-            print(
-                "ERROR_RATE query detected."
-            )
-
-            print(
-                "Ollama skipped."
-            )
-
             return generate_error_rate_fallback(
-                analytics,
+                mysql_data,
                 filters
             )
+
 
         # ====================================================
         # RESOLUTION
@@ -3976,19 +2812,11 @@ def process_query(
 
         if query_type == "RESOLUTION":
 
-            print()
-            print(
-                "RESOLUTION query detected."
-            )
-
-            print(
-                "Ollama skipped."
-            )
-
             return generate_resolution_fallback(
-                analytics,
+                mysql_data,
                 filters
             )
+
 
         # ====================================================
         # RECOMMENDATION
@@ -3996,65 +2824,34 @@ def process_query(
 
         if query_type == "RECOMMENDATION":
 
-            print()
-            print(
-                "RECOMMENDATION query detected."
-            )
-
-            print(
-                "Ollama skipped."
-            )
-
             return generate_recommendation_fallback(
-                analytics,
+                mysql_data,
                 filters
             )
 
+
         # ====================================================
         # PREVENTION
-        #
-        # MYSQL + FILTERED KB + OLLAMA
         # ====================================================
 
         if query_type == "PREVENTION":
 
-            print()
-            print(
-                "PREVENTION query detected."
-            )
-
             kb_results = search_kb(
-
                 question,
-
-                filters=filters,
-
-                top_k=KB_TOP_K
-
-            )
-
-            print()
-            print(
-                f"KB results: {len(kb_results)}"
+                filters
             )
 
             prompt = build_llm_prompt(
 
                 question,
 
-                filters,
-
                 query_type,
 
-                analytics,
+                filters,
+
+                mysql_data,
 
                 kb_results
-
-            )
-
-            print()
-            print(
-                "Sending prevention evidence to Ollama..."
             )
 
             answer = call_ollama(
@@ -4066,55 +2863,34 @@ def process_query(
                 return answer
 
             return generate_prevention_fallback(
-                analytics,
+                question,
+                mysql_data,
                 filters
             )
 
+
         # ====================================================
         # GENERAL
-        #
-        # MYSQL + FILTERED KB + OLLAMA
         # ====================================================
 
         if query_type == "GENERAL":
 
-            print()
-            print(
-                "GENERAL query detected."
-            )
-
             kb_results = search_kb(
-
                 question,
-
-                filters=filters,
-
-                top_k=KB_TOP_K
-
-            )
-
-            print()
-            print(
-                f"KB results: {len(kb_results)}"
+                filters
             )
 
             prompt = build_llm_prompt(
 
                 question,
 
-                filters,
-
                 query_type,
 
-                analytics,
+                filters,
+
+                mysql_data,
 
                 kb_results
-
-            )
-
-            print()
-            print(
-                "Sending GENERAL query to Ollama..."
             )
 
             answer = call_ollama(
@@ -4126,33 +2902,29 @@ def process_query(
                 return answer
 
             return generate_general_fallback(
-                analytics,
+                question,
                 filters
             )
+
 
         # ====================================================
         # FINAL FALLBACK
         # ====================================================
 
         return generate_general_fallback(
-            analytics,
+            question,
             filters
         )
 
-    except Exception as error:
-
-        print()
-        print(
-            "QUERY ERROR:"
-        )
+    except Exception as e:
 
         print(
-            error
+            f"Query processing error: {e}"
         )
 
         return (
-            "Unable to process the query because "
-            f"of an internal error: {error}"
+            "Unable to process the request.\n\n"
+            f"Error: {e}"
         )
 
     finally:
@@ -4163,7 +2935,6 @@ def process_query(
 
                 connection.close()
 
-                print()
                 print(
                     "MySQL connection closed."
                 )
@@ -4179,110 +2950,92 @@ def process_query(
 
 def main():
 
-    print()
-    print("=" * 70)
-    print("QUERY AI READY")
-    print("=" * 70)
-
-    print()
     print(
-        "Supported query types:"
+        "=" * 70
     )
 
     print(
-        "  ANALYTICS"
+        "IT HELPDESK TICKET INTELLIGENCE AI"
     )
 
     print(
-        "  SPECIFIC"
-    )
-
-    print(
-        "  SLA_RATE"
-    )
-
-    print(
-        "  ERROR_RATE"
-    )
-
-    print(
-        "  RESOLUTION"
-    )
-
-    print(
-        "  RECOMMENDATION"
-    )
-
-    print(
-        "  PREVENTION"
-    )
-
-    print(
-        "  GENERAL"
+        "=" * 70
     )
 
     print()
 
     print(
-        "Important:"
+        "Supported Query Types:"
     )
 
     print(
-        "Historical metrics are returned "
-        "directly from MySQL."
+        "- SPECIFIC"
     )
 
     print(
-        "Database filters use exact/boundary matching "
-        "to prevent false matches such as IT -> critical."
+        "- ANALYTICS"
     )
 
     print(
-        "KB results are filtered/ranked using explicit "
-        "question filters."
+        "- SLA_RATE"
     )
 
     print(
-        "Historical terminology is preserved exactly."
+        "- ERROR_RATE"
     )
 
     print(
-        "Error rate is not automatically "
-        "treated as SLA breach rate."
+        "- RESOLUTION"
     )
 
     print(
-        "Ollama is used for PREVENTION and "
-        "GENERAL knowledge-based responses."
+        "- RECOMMENDATION"
     )
+
+    print(
+        "- PREVENTION"
+    )
+
+    print(
+        "- INSTALLATION"
+    )
+
+    print(
+        "- GENERAL"
+    )
+
+    print()
+
+    print(
+        "Type 'exit' or 'quit' to stop."
+    )
+
+    print()
 
     while True:
 
-        print()
+        try:
 
-        question = input(
-            "Enter your question: "
-        ).strip()
-
-        if not question:
-
-            print(
-                "Please enter a question."
+            question = input(
+                "User: "
             )
 
-            continue
+        except KeyboardInterrupt:
 
-        if question.lower() in [
+            print()
 
+            break
+
+        except EOFError:
+
+            print()
+
+            break
+
+        if question.lower().strip() in [
             "exit",
-            "quit",
-            "q"
-
+            "quit"
         ]:
-
-            print(
-                "Exiting Query AI."
-            )
 
             break
 
@@ -4291,13 +3044,19 @@ def main():
         )
 
         print()
-        print("=" * 70)
-        print("ANSWER")
-        print("=" * 70)
 
-        print()
+        print(
+            "AI:"
+        )
+
         print(
             answer
+        )
+
+        print()
+
+        print(
+            "-" * 70
         )
 
         print()
