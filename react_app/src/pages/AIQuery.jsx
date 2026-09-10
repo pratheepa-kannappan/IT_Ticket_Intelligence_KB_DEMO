@@ -1,834 +1,528 @@
 /**
  * ============================================================
  * IT HELPDESK TICKET INTELLIGENCE
- * AI QUERY PAGE
+ * REACT AI SERVICE
  * ============================================================
  *
- * Purpose:
- * ----------
- * Allows the user to ask natural-language questions about
- * historical IT helpdesk ticket data.
+ * Connects React frontend directly to the Python FastAPI
+ * AI service.
  *
- * React
- *   |
- *   v
- * AIQuery.jsx
- *   |
- *   v
- * aiService.js
- *   |
- *   | POST
- *   v
- * FastAPI
- *   |
- *   v
- * /api/ai/query
- *   |
- *   v
- * query_agent.py
+ * FastAPI:
+ * http://127.0.0.1:8001
  *
  * ============================================================
  */
 
-import { useState } from "react";
-import "../app.css";
-import MetricCard from "../components/MetricCard";
-import ReactMarkdown from "react-markdown";
+// ============================================================
+// FASTAPI BASE URL
+// ============================================================
 
-import { askAI } from "../services/aiService";
+const AI_BASE_URL =
+    "http://127.0.0.1:8001";
 
 
 // ============================================================
-// AI QUERY COMPONENT
+// 1. AI HEALTH CHECK
 // ============================================================
 
-function AIQuery() {
+export async function checkAIHealth() {
 
-    // --------------------------------------------------------
-    // QUESTION
-    // --------------------------------------------------------
+    const response =
+        await fetch(
+            `${AI_BASE_URL}/api/ai/health`
+        );
 
-    const [question, setQuestion] = useState("");
+    if (!response.ok) {
 
-
-    // --------------------------------------------------------
-    // AI ANSWER
-    // --------------------------------------------------------
-
-    const [answer, setAnswer] = useState("");
-
-
-    // --------------------------------------------------------
-    // LOADING
-    // --------------------------------------------------------
-
-    const [loading, setLoading] = useState(false);
-
-
-    // --------------------------------------------------------
-    // ERROR
-    // --------------------------------------------------------
-
-    const [error, setError] = useState("");
-
-
-    // ========================================================
-    // ASK AI
-    // ========================================================
-
-    async function handleAskAI() {
-
-        // ----------------------------------------------------
-        // Validate question
-        // ----------------------------------------------------
-
-        if (!question.trim()) {
-
-            setError("Please enter a question.");
-
-            setAnswer("");
-
-            return;
-        }
-
-
-        // ----------------------------------------------------
-        // Start loading
-        // ----------------------------------------------------
-
-        setLoading(true);
-
-        setError("");
-
-        setAnswer("");
-
-
-        try {
-
-            console.log(
-                "Sending question to AI..."
-            );
-
-            console.log(
-                question
-            );
-
-
-            // ------------------------------------------------
-            // Call aiService.js
-            // ------------------------------------------------
-
-            const result =
-                await askAI(
-                    question
-                );
-
-
-            console.log(
-                "AI response received:"
-            );
-
-            console.log(
-                result
-            );
-
-
-            // ------------------------------------------------
-            // Display answer
-            // ------------------------------------------------
-
-            if (
-                result &&
-                result.answer
-            ) {
-
-                setAnswer(
-                    result.answer
-                );
-
-            } else {
-
-                setAnswer(
-                    JSON.stringify(
-                        result,
-                        null,
-                        2
-                    )
-                );
-
-            }
-
-        }
-
-
-        // ----------------------------------------------------
-        // ERROR
-        // ----------------------------------------------------
-
-        catch (err) {
-
-            console.error(
-                "AI Query Error:",
-                err
-            );
-
-
-            setError(
-                err.message ||
-                "Failed to communicate with the AI service."
-            );
-
-        }
-
-
-        // ----------------------------------------------------
-        // FINALLY
-        // ----------------------------------------------------
-
-        finally {
-
-            setLoading(false);
-
-        }
-
+        throw new Error(
+            "AI service health check failed."
+        );
     }
 
-
-    // ========================================================
-    // CLEAR
-    // ========================================================
-
-    function handleClear() {
-
-        setQuestion("");
-
-        setAnswer("");
-
-        setError("");
-
-    }
-
-
-    // ========================================================
-    // HANDLE ENTER
-    // ========================================================
-
-    function handleKeyDown(event) {
-
-        // Ctrl + Enter
-        if (
-            event.key === "Enter" &&
-            event.ctrlKey
-        ) {
-
-            event.preventDefault();
-
-            handleAskAI();
-
-        }
-
-    }
-
-
-    // ========================================================
-    // EXAMPLE QUESTION
-    // ========================================================
-
-    function handleExampleQuestion(example) {
-
-        setQuestion(example);
-
-        setError("");
-
-    }
-
-
-    // ========================================================
-    // UI
-    // ========================================================
-
-    return (
-
-        <div className="ai-query-page">
-
-
-            {/* ==================================================
-                HERO SECTION
-            ================================================== */}
-
-            <section className="ai-query-hero">
-
-
-                {/* ------------------------------------------------
-                    AI BADGE
-                ------------------------------------------------ */}
-
-                <div className="ai-query-badge">
-
-                    ✦ AI-POWERED IT HELPDESK
-
-                </div>
-
-
-                {/* ------------------------------------------------
-                    MAIN TITLE
-                ------------------------------------------------ */}
-
-                <h1 className="ai-query-title">
-
-                    Ask your IT data.
-
-                    <br />
-
-                    <span>
-
-                        Get intelligent answers.
-
-                    </span>
-
-                </h1>
-
-
-                {/* ------------------------------------------------
-                    DESCRIPTION
-                ------------------------------------------------ */}
-
-                <p className="ai-query-subtitle">
-
-                    Ask questions about historical IT helpdesk
-                    tickets and get data-driven insights,
-                    trends, resolutions, and recommendations.
-
-                </p>
-
-
-                {/* ==================================================
-                    QUESTION SECTION
-                ================================================== */}
-
-                <div className="ai-question-section">
-
-
-                    {/* ------------------------------------------------
-                        QUESTION LABEL
-                    ------------------------------------------------ */}
-
-                    <label className="ai-question-label">
-
-                        Ask your question
-
-                    </label>
-
-
-                    {/* ==================================================
-                        QUESTION INPUT BOX
-                    ================================================== */}
-
-                    <div className="ai-query-input-wrapper">
-
-
-                        {/* ------------------------------------------------
-                            TEXTAREA
-                        ------------------------------------------------ */}
-
-                        <textarea
-                            className="ai-query-input"
-
-                            value={question}
-
-                            onChange={(event) =>
-                                setQuestion(
-                                    event.target.value
-                                )
-                            }
-
-                            onKeyDown={
-                                handleKeyDown
-                            }
-
-                            placeholder={
-                                "Example: Tell me about the IT issues in Project B."
-                            }
-
-                            rows={5}
-
-                            disabled={loading}
-                        />
-
-
-                        {/* ------------------------------------------------
-                            ASK AI BUTTON
-                        ------------------------------------------------ */}
-
-                        <button
-                            className="ask-ai-button"
-
-                            onClick={
-                                handleAskAI
-                            }
-
-                            disabled={
-                                loading ||
-                                !question.trim()
-                            }
-                        >
-
-                            {loading
-                                ? "Processing..."
-                                : "Ask AI"
-                            }
-
-                        </button>
-
-
-                    </div>
-
-
-                    {/* ------------------------------------------------
-                        KEYBOARD HINT
-                    ------------------------------------------------ */}
-
-                    <div className="ai-query-hint">
-
-                        Press{" "}
-
-                        <strong>
-                            Ctrl + Enter
-                        </strong>
-
-                        {" "}to ask
-
-                    </div>
-
-
-                    {/* ==================================================
-                        EXAMPLE QUESTIONS
-                    ================================================== */}
-
-                    <div className="example-questions">
-
-
-                        {/* ------------------------------------------------
-                            EXAMPLE 1
-                        ------------------------------------------------ */}
-
-                        <button
-                            type="button"
-
-                            className="example-question"
-
-                            onClick={() =>
-                                handleExampleQuestion(
-                                    "How many total tickets are there?"
-                                )
-                            }
-                        >
-
-                            How many total tickets are there?
-
-                        </button>
-
-
-                        {/* ------------------------------------------------
-                            EXAMPLE 2
-                        ------------------------------------------------ */}
-
-                        <button
-                            type="button"
-
-                            className="example-question"
-
-                            onClick={() =>
-                                handleExampleQuestion(
-                                    "What are the most common Network issues in APAC?"
-                                )
-                            }
-                        >
-
-                            Common Network issues in APAC
-
-                        </button>
-
-
-                        {/* ------------------------------------------------
-                            EXAMPLE 3
-                        ------------------------------------------------ */}
-
-                        <button
-                            type="button"
-
-                            className="example-question"
-
-                            onClick={() =>
-                                handleExampleQuestion(
-                                    "What is the SLA breach rate for P1-Critical tickets in APAC?"
-                                )
-                            }
-                        >
-
-                            SLA breach rate for P1-Critical
-
-                        </button>
-
-
-                        {/* ------------------------------------------------
-                            EXAMPLE 4
-                        ------------------------------------------------ */}
-
-                        <button
-                            type="button"
-
-                            className="example-question"
-
-                            onClick={() =>
-                                handleExampleQuestion(
-                                    "What are the recurring issues in Project A?"
-                                )
-                            }
-                        >
-
-                            Recurring issues in Project A
-
-                        </button>
-
-
-                    </div>
-
-
-                </div>
-
-
-            </section>
-
-
-            {/* ==================================================
-                OVERALL METRICS
-            ================================================== */}
-
-            <div className="metrics-grid">
-
-
-                <MetricCard
-                    title="Total Tickets"
-                    value="10,000"
-                    subtitle="Historical tickets"
-                    icon="◉"
-                />
-
-
-                <MetricCard
-                    title="Closed Tickets"
-                    value="10,000"
-                    subtitle="100% closed"
-                    icon="✓"
-                />
-
-
-                <MetricCard
-                    title="Avg Resolution"
-                    value="5.46 hrs"
-                    subtitle="Average resolution time"
-                    icon="◷"
-                />
-
-
-                <MetricCard
-                    title="SLA Compliance"
-                    value="96.65%"
-                    subtitle="Tickets within SLA"
-                    icon="◆"
-                />
-
-
-            </div>
-
-
-            {/* ==================================================
-                LOADING
-            ================================================== */}
-
-            {loading && (
-
-                <div className="ai-response-card loading-card">
-
-
-                    <div className="response-header">
-
-
-                        <div className="response-icon">
-
-                            ✦
-
-                        </div>
-
-
-                        <div>
-
-                            <div className="response-title">
-
-                                AI is analyzing your question
-
-                            </div>
-
-                            <div className="response-subtitle">
-
-                                Please wait while historical data
-                                is being analyzed.
-
-                            </div>
-
-                        </div>
-
-
-                    </div>
-
-
-                    <div className="loading-content">
-
-
-                        <div className="loading-spinner"></div>
-
-
-                        <span>
-
-                            Analyzing historical helpdesk data...
-
-                        </span>
-
-
-                    </div>
-
-
-                </div>
-
-            )}
-
-
-            {/* ==================================================
-                ERROR
-            ================================================== */}
-
-            {error && (
-
-                <div className="ai-error">
-
-
-                    <div className="error-header">
-
-                        <span className="error-icon">
-
-                            !
-
-                        </span>
-
-
-                        <strong>
-
-                            Unable to process your question
-
-                        </strong>
-
-                    </div>
-
-
-                    <p>
-
-                        {error}
-
-                    </p>
-
-
-                </div>
-
-            )}
-
-
-            {/* ==================================================
-                AI ANSWER
-            ================================================== */}
-
-            {answer && (
-
-                <div className="ai-response-section">
-
-
-                    {/* ------------------------------------------------
-                        RESPONSE CARD
-                    ------------------------------------------------ */}
-
-                    <div className="ai-response-card">
-
-
-                        {/* ------------------------------------------------
-                            RESPONSE HEADER
-                        ------------------------------------------------ */}
-
-                        <div className="response-header">
-
-
-                            <div
-                                style={{
-                                    display: "flex",
-                                    alignItems: "center",
-                                    gap: "12px"
-                                }}
-                            >
-
-                                <div className="response-icon">
-
-                                    ✦
-
-                                </div>
-
-
-                                <div>
-
-                                    <div className="response-title">
-
-                                        AI Answer
-
-                                    </div>
-
-
-                                    <div className="response-subtitle">
-
-                                        Based on historical IT helpdesk data
-
-                                    </div>
-
-                                </div>
-
-                            </div>
-
-
-                        </div>
-
-
-                        {/* ------------------------------------------------
-                            AI RESPONSE CONTENT
-                        ------------------------------------------------ */}
-
-                        <div className="ai-response-box">
-
-                            <ReactMarkdown>
-
-                                {answer}
-
-                            </ReactMarkdown>
-
-                        </div>
-
-
-                        {/* ------------------------------------------------
-                            QUESTION SHOWN
-                        ------------------------------------------------ */}
-
-                        <div className="asked-question">
-
-
-                            <span className="asked-question-label">
-
-                                Your question
-
-                            </span>
-
-
-                            <span className="asked-question-text">
-
-                                {question}
-
-                            </span>
-
-
-                        </div>
-
-
-                        {/* ------------------------------------------------
-                            CLEAR BUTTON
-                        ------------------------------------------------ */}
-
-                        <div className="answer-actions">
-
-
-                            <button
-                                className="clear-button"
-
-                                onClick={
-                                    handleClear
-                                }
-
-                                disabled={loading}
-                            >
-
-                                Clear conversation
-
-                            </button>
-
-
-                        </div>
-
-
-                    </div>
-
-
-                </div>
-
-            )}
-
-
-            {/* ==================================================
-                EMPTY STATE / INFORMATION
-            ================================================== */}
-
-            {!answer &&
-                !loading &&
-                !error && (
-
-                    <div className="ai-information-section">
-
-
-                        <div className="information-icon">
-
-                            ✦
-
-                        </div>
-
-
-                        <div>
-
-                            <h3>
-
-                                Your IT Helpdesk Intelligence Assistant
-
-                            </h3>
-
-
-                            <p>
-
-                                Ask about ticket volumes, common issues,
-                                resolution times, SLA performance,
-                                recurring problems, departments,
-                                regions, accounts, projects, and more.
-
-                            </p>
-
-                        </div>
-
-
-                    </div>
-
-                )}
-
-
-        </div>
-
-    );
-
+    return await response.json();
 }
 
 
 // ============================================================
-// EXPORT
+// 2. GET SIMILAR TICKETS
 // ============================================================
 
-export default AIQuery;
+export async function getSimilarTickets(data) {
+
+    const response =
+        await fetch(
+            `${AI_BASE_URL}/api/ai/similar-tickets`,
+            {
+                method: "POST",
+
+                headers: {
+                    "Content-Type":
+                        "application/json"
+                },
+
+                body:
+                    JSON.stringify(data)
+            }
+        );
+
+    if (!response.ok) {
+
+        const error =
+            await response.json()
+                .catch(() => ({}));
+
+        throw new Error(
+            error.detail ||
+            error.message ||
+            "Failed to get similar tickets."
+        );
+    }
+
+    return await response.json();
+}
+
+
+// ============================================================
+// 3. SUMMARIZE TICKETS
+// ============================================================
+
+export async function summarizeTicket(data) {
+
+    const response =
+        await fetch(
+            `${AI_BASE_URL}/api/ai/summarize`,
+            {
+                method: "POST",
+
+                headers: {
+                    "Content-Type":
+                        "application/json"
+                },
+
+                body:
+                    JSON.stringify(data)
+            }
+        );
+
+    if (!response.ok) {
+
+        const error =
+            await response.json()
+                .catch(() => ({}));
+
+        throw new Error(
+            error.detail ||
+            error.message ||
+            "Failed to summarize tickets."
+        );
+    }
+
+    return await response.json();
+}
+
+
+// ============================================================
+// 4. RECOMMEND RESOLUTION
+// ============================================================
+
+export async function recommendResolution(data) {
+
+    const response =
+        await fetch(
+            `${AI_BASE_URL}/api/ai/recommend-resolution`,
+            {
+                method: "POST",
+
+                headers: {
+                    "Content-Type":
+                        "application/json"
+                },
+
+                body:
+                    JSON.stringify(data)
+            }
+        );
+
+    if (!response.ok) {
+
+        const error =
+            await response.json()
+                .catch(() => ({}));
+
+        throw new Error(
+            error.detail ||
+            error.message ||
+            "Failed to recommend resolution."
+        );
+    }
+
+    return await response.json();
+}
+
+
+// ============================================================
+// 5. GENERATE TICKET EMBEDDINGS
+// ============================================================
+
+export async function generateEmbeddings(data) {
+
+    const response =
+        await fetch(
+            `${AI_BASE_URL}/api/ai/generate-embeddings`,
+            {
+                method: "POST",
+
+                headers: {
+                    "Content-Type":
+                        "application/json"
+                },
+
+                body:
+                    JSON.stringify(data)
+            }
+        );
+
+    if (!response.ok) {
+
+        const error =
+            await response.json()
+                .catch(() => ({}));
+
+        throw new Error(
+            error.detail ||
+            error.message ||
+            "Failed to generate ticket embeddings."
+        );
+    }
+
+    return await response.json();
+}
+
+
+// ============================================================
+// 6. QUERY AI
+// ============================================================
+//
+// FastAPI:
+//
+// POST /api/ai/query
+//
+// First request:
+//
+// {
+//     "question":
+//         "Tell me about the IT issues in Project B."
+// }
+//
+// Follow-up request:
+//
+// {
+//     "question":
+//         "What about February?",
+//
+//     "conversation_id":
+//         "existing-conversation-id"
+// }
+//
+// FastAPI response:
+//
+// {
+//     "status": "success",
+//     "question": "...",
+//     "conversation_id": "...",
+//     "conversation": {
+//         "active": true,
+//         "history_turns": 2
+//     },
+//     "answer": "..."
+// }
+//
+// ============================================================
+
+export async function askAI(
+    question,
+    conversationId = null
+) {
+
+    // --------------------------------------------------------
+    // Validate question
+    // --------------------------------------------------------
+
+    if (
+        question === undefined ||
+        question === null
+    ) {
+
+        throw new Error(
+            "Question is required."
+        );
+    }
+
+
+    // --------------------------------------------------------
+    // Clean question
+    // --------------------------------------------------------
+
+    const cleanQuestion =
+        String(question).trim();
+
+
+    // --------------------------------------------------------
+    // Validate cleaned question
+    // --------------------------------------------------------
+
+    if (!cleanQuestion) {
+
+        throw new Error(
+            "Question cannot be empty."
+        );
+    }
+
+
+    // --------------------------------------------------------
+    // Build request body
+    // --------------------------------------------------------
+
+    const requestBody = {
+
+        question:
+            cleanQuestion
+
+    };
+
+
+    // --------------------------------------------------------
+    // Add conversation ID when available
+    // --------------------------------------------------------
+    //
+    // First question:
+    //
+    // {
+    //     "question": "..."
+    // }
+    //
+    // Follow-up question:
+    //
+    // {
+    //     "question": "...",
+    //     "conversation_id": "..."
+    // }
+    //
+    // --------------------------------------------------------
+
+    if (
+        conversationId !== undefined &&
+        conversationId !== null &&
+        String(conversationId).trim()
+    ) {
+
+        requestBody.conversation_id =
+            String(conversationId).trim();
+
+    }
+
+
+    // --------------------------------------------------------
+    // Debug logging
+    // --------------------------------------------------------
+
+    console.log(
+        "Sending question to AI..."
+    );
+
+    console.log(
+        "Question:",
+        cleanQuestion
+    );
+
+    console.log(
+        "Conversation ID:",
+        conversationId
+    );
+
+
+    // --------------------------------------------------------
+    // Send request to FastAPI
+    // --------------------------------------------------------
+
+    const response =
+        await fetch(
+            `${AI_BASE_URL}/api/ai/query`,
+            {
+                method: "POST",
+
+                headers: {
+                    "Content-Type":
+                        "application/json"
+                },
+
+                body:
+                    JSON.stringify(
+                        requestBody
+                    )
+            }
+        );
+
+
+    // --------------------------------------------------------
+    // Handle error
+    // --------------------------------------------------------
+
+    if (!response.ok) {
+
+        const error =
+            await response.json()
+                .catch(() => ({}));
+
+        throw new Error(
+            error.detail ||
+            error.message ||
+            "AI query failed."
+        );
+    }
+
+
+    // --------------------------------------------------------
+    // Read response
+    // --------------------------------------------------------
+
+    const result =
+        await response.json();
+
+
+    // --------------------------------------------------------
+    // Debug response
+    // --------------------------------------------------------
+
+    console.log(
+        "AI response received:"
+    );
+
+    console.log(
+        result
+    );
+
+
+    // --------------------------------------------------------
+    // Return response
+    // --------------------------------------------------------
+
+    return result;
+}
+
+
+// ============================================================
+// 7. RESET QUERY AI CONVERSATION
+// ============================================================
+//
+// FastAPI:
+//
+// POST /api/ai/query/reset
+//
+// Request:
+//
+// {
+//     "question": "reset",
+//     "conversation_id": "existing-id"
+// }
+//
+// ============================================================
+
+export async function resetAIConversation(
+    conversationId
+) {
+
+    // --------------------------------------------------------
+    // Validate conversation ID
+    // --------------------------------------------------------
+
+    if (
+        conversationId === undefined ||
+        conversationId === null ||
+        !String(conversationId).trim()
+    ) {
+
+        throw new Error(
+            "Conversation ID is required."
+        );
+    }
+
+
+    // --------------------------------------------------------
+    // Send reset request
+    // --------------------------------------------------------
+
+    const response =
+        await fetch(
+            `${AI_BASE_URL}/api/ai/query/reset`,
+            {
+                method: "POST",
+
+                headers: {
+                    "Content-Type":
+                        "application/json"
+                },
+
+                body:
+                    JSON.stringify({
+
+                        question:
+                            "reset",
+
+                        conversation_id:
+                            String(
+                                conversationId
+                            ).trim()
+
+                    })
+            }
+        );
+
+
+    // --------------------------------------------------------
+    // Handle error
+    // --------------------------------------------------------
+
+    if (!response.ok) {
+
+        const error =
+            await response.json()
+                .catch(() => ({}));
+
+        throw new Error(
+            error.detail ||
+            error.message ||
+            "Failed to reset AI conversation."
+        );
+    }
+
+
+    // --------------------------------------------------------
+    // Return response
+    // --------------------------------------------------------
+
+    return await response.json();
+}
+
+
+// ============================================================
+// DEFAULT EXPORT
+// ============================================================
+
+export default {
+
+    checkAIHealth,
+
+    askAI,
+
+    resetAIConversation,
+
+    getSimilarTickets,
+
+    summarizeTicket,
+
+    recommendResolution,
+
+    generateEmbeddings
+
+};
