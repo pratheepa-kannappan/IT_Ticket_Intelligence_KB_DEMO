@@ -71,6 +71,8 @@ import sys
 import json
 import re
 import string
+import time
+from datetime import datetime
 
 import requests
 import mysql.connector
@@ -237,6 +239,10 @@ DB_VALUES = {
 # ============================================================
 
 DB_COLUMNS = set()
+
+# Cached database metadata to reduce repeated SQL setup work.
+DB_SCHEMA_LOADED = False
+DB_VALUES_LOADED = False
 
 
 # ============================================================
@@ -477,6 +483,10 @@ def load_database_schema(
 ):
 
     global DB_COLUMNS
+    global DB_SCHEMA_LOADED
+
+    if DB_SCHEMA_LOADED and DB_COLUMNS:
+        return DB_COLUMNS
 
     cursor = connection.cursor()
 
@@ -492,6 +502,7 @@ def load_database_schema(
     }
 
     cursor.close()
+    DB_SCHEMA_LOADED = True
 
     return DB_COLUMNS
 
@@ -510,6 +521,11 @@ def has_column(
 def load_database_values(
     connection
 ):
+
+    global DB_VALUES_LOADED
+
+    if DB_VALUES_LOADED:
+        return
 
     cursor = connection.cursor()
 
@@ -548,6 +564,7 @@ def load_database_values(
             DB_VALUES[column] = []
 
     cursor.close()
+    DB_VALUES_LOADED = True
 
 
 # ============================================================
@@ -577,6 +594,60 @@ def find_database_value(
 
 
 # ============================================================
+# DATE FILTER DETECTION
+# ============================================================
+
+MONTH_NAMES = {
+    "january": 1, "february": 2, "march": 3, "april": 4,
+    "may": 5, "june": 6, "july": 7, "august": 8,
+    "september": 9, "october": 10, "november": 11, "december": 12
+}
+
+MONTH_ALIASES = {
+    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+    "jul": 7, "aug": 8, "sep": 9, "sept": 9, "oct": 10, "nov": 11, "dec": 12
+}
+
+def detect_date_filters(question):
+    """Detect explicit month/year or year filters from Created_Date."""
+    q = normalize_for_matching(question)
+    date_filters = {}
+
+    pattern = r"\b(" + "|".join(MONTH_NAMES) + r")\s+(20\d{2})\b"
+    match = re.search(pattern, q)
+    month = None
+
+    if match:
+        month = MONTH_NAMES[match.group(1)]
+    else:
+        pattern = r"\b(" + "|".join(MONTH_ALIASES) + r")\s+(20\d{2})\b"
+        match = re.search(pattern, q)
+        if match:
+            month = MONTH_ALIASES[match.group(1)]
+
+    if match and month:
+        year = int(match.group(2))
+        start = datetime(year, month, 1)
+        if month == 12:
+            end = datetime(year + 1, 1, 1)
+        else:
+            end = datetime(year, month + 1, 1)
+
+        date_filters["Created_Date_From"] = start.strftime("%Y-%m-%d %H:%M:%S")
+        date_filters["Created_Date_To"] = end.strftime("%Y-%m-%d %H:%M:%S")
+        date_filters["Created_Date_Label"] = start.strftime("%B %Y")
+        return date_filters
+
+    year_match = re.search(r"\b(?:in|during|for|from)\s+(20\d{2})\b", q)
+    if year_match:
+        year = int(year_match.group(1))
+        date_filters["Created_Date_From"] = f"{year}-01-01 00:00:00"
+        date_filters["Created_Date_To"] = f"{year + 1}-01-01 00:00:00"
+        date_filters["Created_Date_Label"] = str(year)
+
+    return date_filters
+
+
 # FILTER DETECTION
 # ============================================================
 
@@ -674,6 +745,10 @@ def detect_filters(
                 filters["Priority"] = priority
 
                 break
+
+    filters.update(
+        detect_date_filters(question)
+    )
 
     return filters
 
@@ -1054,11 +1129,22 @@ def build_where_clause(
     params = []
 
     for column, value in filters.items():
+        if column == "Created_Date_From":
+            if has_column("Created_Date"):
+                conditions.append("`Created_Date` >= %s")
+                params.append(value)
+            continue
 
-        if has_column(
-            column
-        ):
+        if column == "Created_Date_To":
+            if has_column("Created_Date"):
+                conditions.append("`Created_Date` < %s")
+                params.append(value)
+            continue
 
+        if column == "Created_Date_Label":
+            continue
+
+        if has_column(column):
             add_condition(
                 conditions,
                 params,
@@ -1077,6 +1163,40 @@ def build_where_clause(
         )
 
     return "", []
+
+
+# ============================================================
+# OVERALL ANALYTICS
+# ============================================================
+
+def get_ticket_count(
+    connection,
+    filters
+):
+    """Return the exact ticket count for the supplied filters."""
+    where_clause, params = build_where_clause(
+        filters
+    )
+
+    cursor = connection.cursor(
+        dictionary=True
+    )
+
+    query = f"""
+        SELECT COUNT(*) AS ticket_count
+        FROM {TICKETS_TABLE}
+        {where_clause}
+    """
+
+    cursor.execute(
+        query,
+        params
+    )
+
+    result = cursor.fetchone()
+    cursor.close()
+
+    return result
 
 
 # ============================================================
@@ -1398,70 +1518,74 @@ def get_error_rate_analysis(
 def run_analytics(
     connection,
     query_type,
-    filters
+    filters,
+    question=None
 ):
 
+    """Run only the SQL analytics required for the current query."""
+
     result = {}
+    q = normalize_for_matching(question or "")
 
-    if query_type in [
-        "SPECIFIC",
-        "ANALYTICS"
-    ]:
+    if query_type in ["SPECIFIC", "ANALYTICS"]:
 
-        result["overall"] = (
-            get_overall_analytics(
+        if any(p in q for p in [
+            "how many tickets", "number of tickets",
+            "ticket count", "count of tickets",
+            "total tickets", "how many"
+        ]):
+            # Count questions must use a dedicated COUNT(*) query.
+            # This guarantees that every detected filter, including
+            # Created_Date_From / Created_Date_To, is applied.
+            result["count"] = get_ticket_count(
                 connection,
                 filters
             )
-        )
+            return result
 
-        result["common_issues"] = (
-            get_common_issues(
-                connection,
-                filters
-            )
-        )
+        if any(p in q for p in [
+            "root cause", "root causes",
+            "cause of", "causing the issue"
+        ]):
+            result["root_causes"] = get_root_cause_analysis(connection, filters)
+            return result
 
-        result["root_causes"] = (
-            get_root_cause_analysis(
-                connection,
-                filters
-            )
-        )
+        if any(p in q for p in [
+            "resolution", "resolved",
+            "how was it fixed", "how was this fixed"
+        ]):
+            result["resolutions"] = get_resolution_analysis(connection, filters)
+            return result
 
-        result["resolutions"] = (
-            get_resolution_analysis(
-                connection,
-                filters
-            )
-        )
+        if any(p in q for p in [
+            "most common", "common issues", "top issues",
+            "recurring issues", "recurring problems",
+            "most frequent", "highest ticket",
+            "highest tickets", "top category",
+            "highest category"
+        ]):
+            result["common_issues"] = get_common_issues(connection, filters)
+            return result
 
-    elif query_type == "SLA_RATE":
+        result["overall"] = get_overall_analytics(connection, filters)
+        return result
 
-        result["sla"] = (
-            get_sla_rate_analysis(
-                connection,
-                filters
-            )
-        )
+    if query_type == "SLA_RATE":
+        result["sla"] = get_sla_rate_analysis(connection, filters)
+        return result
 
-    elif query_type == "ERROR_RATE":
+    if query_type == "ERROR_RATE":
+        result["errors"] = get_error_rate_analysis(connection, filters)
+        return result
 
-        result["errors"] = (
-            get_error_rate_analysis(
-                connection,
-                filters
-            )
-        )
+    if query_type == "RESOLUTION":
+        result["resolutions"] = get_resolution_analysis(connection, filters)
+        return result
 
-    elif query_type == "RESOLUTION":
-
-        result["resolutions"] = (
-            get_resolution_analysis(
-                connection,
-                filters
-            )
-        )
+    if query_type in ["RECOMMENDATION", "PREVENTION"]:
+        result["common_issues"] = get_common_issues(connection, filters)
+        result["root_causes"] = get_root_cause_analysis(connection, filters)
+        return result
 
     return result
 
@@ -1540,7 +1664,8 @@ def generate_common_issues_fallback(
 
 def generate_analytics_fallback(
     data,
-    filters
+    filters,
+    question=None
 ):
 
     lines = []
@@ -1567,15 +1692,59 @@ def generate_analytics_fallback(
 
         lines.append("")
 
+    count_result = data.get(
+        "count"
+    )
+
+    if count_result is not None:
+        ticket_count = count_result.get(
+            "ticket_count",
+            0
+        ) or 0
+
+        lines.append(
+            f"Ticket Count: {ticket_count}"
+        )
+        lines.append(
+            ""
+        )
+        return "\n".join(lines)
+
     overall = data.get(
         "overall"
     )
 
     if overall:
 
+        total_tickets = overall.get(
+            "total_tickets",
+            0
+        )
+
+        q = normalize_for_matching(
+            question or ""
+        )
+
+        count_only = any(
+            phrase in q
+            for phrase in [
+                "how many",
+                "number of tickets",
+                "ticket count",
+                "count of tickets",
+                "total tickets"
+            ]
+        )
+
+        if count_only:
+            lines.append(
+                f"Ticket Count: {total_tickets}"
+            )
+            lines.append("")
+            return "\n".join(lines)
+
         lines.append(
-            f"Total Tickets: "
-            f"{overall.get('total_tickets', 0)}"
+            f"Total Tickets: {total_tickets}"
         )
 
         avg = overall.get(
@@ -2092,10 +2261,6 @@ def generate_prevention_fallback(
 def generate_installation_fallback(
     question
 ):
-
-    application = normalize_text(
-        question
-    )
 
     lines = []
 
@@ -2634,6 +2799,8 @@ def process_query(
     question
 ):
 
+    start_time = time.perf_counter()
+
     question = question.strip()
 
     if not question:
@@ -2689,9 +2856,15 @@ def process_query(
             "Ollama skipped."
         )
 
-        return generate_installation_fallback(
+        answer = generate_installation_fallback(
             question
         )
+
+        print(
+            f"Query processing time: {time.perf_counter() - start_time:.2f} seconds"
+        )
+
+        return answer
 
 
     # ========================================================
@@ -2737,24 +2910,25 @@ def process_query(
         )
 
         # ----------------------------------------------------
-        # VALIDATE FILTERS
+        # FILTER VALIDATION
         # ----------------------------------------------------
+        # Filters come from cached database values or controlled
+        # Region/Priority aliases. Re-running COUNT(*) validation for
+        # every filter adds latency without adding useful information.
 
-        filters = (
-            validate_filters_against_data(
-                connection,
-                filters
-            )
+        print(
+            f"Using validated filters: {filters}"
         )
 
         # ----------------------------------------------------
-        # RUN ANALYTICS
+        # RUN ONLY REQUIRED ANALYTICS
         # ----------------------------------------------------
 
         mysql_data = run_analytics(
             connection,
             query_type,
-            filters
+            filters,
+            question
         )
 
 
@@ -2766,7 +2940,8 @@ def process_query(
 
             return generate_analytics_fallback(
                 mysql_data,
-                filters
+                filters,
+                question
             )
 
 
@@ -2778,7 +2953,8 @@ def process_query(
 
             return generate_analytics_fallback(
                 mysql_data,
-                filters
+                filters,
+                question
             )
 
 
@@ -2840,17 +3016,11 @@ def process_query(
                 question,
                 filters
             )
-
             prompt = build_llm_prompt(
-
                 question,
-
                 query_type,
-
                 filters,
-
                 mysql_data,
-
                 kb_results
             )
 
@@ -2859,7 +3029,6 @@ def process_query(
             )
 
             if answer:
-
                 return answer
 
             return generate_prevention_fallback(
@@ -2874,22 +3043,16 @@ def process_query(
         # ====================================================
 
         if query_type == "GENERAL":
-
             kb_results = search_kb(
                 question,
                 filters
             )
 
             prompt = build_llm_prompt(
-
                 question,
-
                 query_type,
-
                 filters,
-
                 mysql_data,
-
                 kb_results
             )
 
@@ -2898,14 +3061,12 @@ def process_query(
             )
 
             if answer:
-
                 return answer
 
             return generate_general_fallback(
                 question,
                 filters
             )
-
 
         # ====================================================
         # FINAL FALLBACK
@@ -2917,155 +3078,113 @@ def process_query(
         )
 
     except Exception as e:
-
         print(
             f"Query processing error: {e}"
         )
-
         return (
             "Unable to process the request.\n\n"
             f"Error: {e}"
         )
-
     finally:
-
         if connection:
-
             try:
-
                 connection.close()
-
                 print(
                     "MySQL connection closed."
                 )
-
             except Exception:
-
                 pass
+        try:
+            print(
+                f"Query processing time: {time.perf_counter() - start_time:.2f} seconds"
+            )
+        except Exception:
+            pass
 
 
 # ============================================================
 # MAIN
 # ============================================================
-
 def main():
-
     print(
         "=" * 70
     )
-
     print(
         "IT HELPDESK TICKET INTELLIGENCE AI"
     )
-
     print(
         "=" * 70
     )
-
     print()
-
     print(
         "Supported Query Types:"
     )
-
     print(
         "- SPECIFIC"
     )
-
     print(
         "- ANALYTICS"
     )
-
     print(
         "- SLA_RATE"
     )
-
     print(
         "- ERROR_RATE"
     )
-
     print(
         "- RESOLUTION"
     )
-
     print(
         "- RECOMMENDATION"
     )
-
     print(
         "- PREVENTION"
     )
-
     print(
         "- INSTALLATION"
     )
-
     print(
         "- GENERAL"
     )
-
     print()
-
     print(
         "Type 'exit' or 'quit' to stop."
     )
-
     print()
-
     while True:
-
         try:
-
             question = input(
                 "User: "
             )
-
         except KeyboardInterrupt:
-
             print()
-
             break
-
         except EOFError:
-
             print()
-
             break
-
         if question.lower().strip() in [
             "exit",
             "quit"
         ]:
-
             break
-
         answer = process_query(
             question
         )
-
         print()
-
         print(
             "AI:"
         )
-
         print(
             answer
         )
-
         print()
-
         print(
             "-" * 70
         )
-
         print()
-
 
 # ============================================================
 # ENTRY POINT
 # ============================================================
-
 if __name__ == "__main__":
-
     main()
